@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/switchyard-hq/switchyard/contracts/events/tenancy-event.v1.json",
+  "title": "Tenancy event v1",
+  "description": "Value of every record on topic switchyard.tenancy.v1. The record key is team_id (a team's events stay in order); the event_type header repeats type. Delivery is at-least-once: consumers must tolerate duplicates. New optional fields may appear; removing or changing one needs a v2 topic.",
+  "type": "object",
+  "required": ["type", "team_id", "occurred_at"],
+  "properties": {
+    "type": {
+      "enum": ["team.created", "team.limits_changed", "team.budget_changed", "team.archived", "key.issued", "key.revoked"]
+    },
+    "team_id": { "type": "string", "format": "uuid" },
+    "key_id": { "type": "string", "format": "uuid", "description": "key.issued and key.revoked" },
+    "slug": { "type": "string", "description": "team.created" },
+    "name": { "type": "string", "description": "team.created (team name), key.issued (key name)" },
+    "rps": { "type": "integer", "minimum": 1, "description": "team.created, team.limits_changed" },
+    "burst": { "type": "integer", "minimum": 1, "description": "team.created, team.limits_changed" },
+    "budget_micros": { "type": "integer", "minimum": 0, "description": "team.created, team.budget_changed; micro-dollars per month" },
+    "prefix": { "type": "string", "description": "key.issued: the key's first characters; never the key or its hash" },
+    "expires_at": { "type": "string", "format": "date-time", "description": "key.issued, when the key expires" },
+    "occurred_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "team.created" } } }, "then": { "required": ["slug", "name", "rps", "burst", "budget_micros"] } },
+    { "if": { "properties": { "type": { "const": "team.limits_changed" } } }, "then": { "required": ["rps", "burst"] } },
+    { "if": { "properties": { "type": { "const": "team.budget_changed" } } }, "then": { "required": ["budget_micros"] } },
+    { "if": { "properties": { "type": { "const": "key.issued" } } }, "then": { "required": ["key_id", "name", "prefix"] } },
+    { "if": { "properties": { "type": { "const": "key.revoked" } } }, "then": { "required": ["key_id"] } }
+  ]
+}

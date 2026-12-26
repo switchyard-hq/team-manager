@@ -1,0 +1,33 @@
+# team-manager under the e2e tests (cmd/team-manager/main_test.go), which
+# start PostgreSQL and Kafka in containers and supply the secrets.
+service:
+  name: team-manager
+log:
+  level: warn
+telemetry:
+  traces_url: ""
+  logs_url: ""
+server:
+  port: 18081
+  debug_port: 0
+  read_header_timeout: 5s
+  idle_timeout: 120s
+  shutdown_delay: 0s
+  drain_timeout: 1s
+admin_api:
+  admin_token_env: SWITCHYARD_ADMIN_TOKEN
+internal_api:
+  service_token_env: SWITCHYARD_SERVICE_TOKEN
+database:
+  dsn_env: DATABASE_URL
+  max_conns: 5
+  min_conns: 0
+  migrate: true
+kafka:
+  brokers: [localhost:19092]
+  topic_partitions: 3
+  topic_replicas: 1
+outbox:
+  # Pause between checks while the outbox is empty, and events per transaction.
+  interval: 100ms
+  batch_size: 100

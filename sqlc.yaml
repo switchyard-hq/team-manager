@@ -1,0 +1,33 @@
+# sqlc generates typed Go for the SQL in resources/database/queries
+# (make generate). The schema is the migrations, so the two never drift.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: resources/database/migrations
+    queries: resources/database/queries
+    gen:
+      go:
+        package: queries
+        out: internal/infra/postgres/queries
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        emit_json_tags: false
+        rename:
+          api_key: APIKey
+        overrides:
+          - db_type: uuid
+            go_type: string
+          - db_type: uuid
+            nullable: true
+            go_type:
+              type: string
+              pointer: true
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: date
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              type: time.Time
+              pointer: true
