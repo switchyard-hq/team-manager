@@ -1,0 +1,15 @@
+# Private planning documents
+.claude/
+
+# Test coverage output (make test, make cover)
+/coverage/
+
+# Binaries from make build
+/bin/
+
+# Local secrets; never committed
+.env
+*.env
+
+# Binaries built in place (go build on Windows)
+*.exe

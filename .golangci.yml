@@ -1,0 +1,82 @@
+version: "2"
+
+linters:
+  # Every linter, minus the ones below (each with its reason).
+  default: all
+  disable:
+    - depguard # asks for an allow-list of imports; go.mod review covers this
+    - exhaustruct # asks to fill every struct field; zero values are idiomatic Go
+    - exhaustruct_v5 # same as exhaustruct
+    - gomodguard # deprecated; replaced by gomodguard_v2, which default: all enables
+    - godox # TODO comments are allowed while a phase is in progress
+    - nlreturn # asks for a blank line before return/break/continue
+    - noinlineerr # forbids `if err := f(); err != nil`, an idiomatic Go form
+    - nonamedreturns # named results are sometimes the clearest documentation
+    - testpackage # unit tests are white-box on purpose; black-box tests are the cmd/*/main_test.go e2e specs
+    - tagliatelle # JSON field names follow each external API's own convention
+    - wrapcheck # errors are wrapped where context is added, not at every call
+    - wsl # too opinionated about whitespace
+    - wsl_v5 # too opinionated about whitespace
+  settings:
+    varnamelen:
+      ignore-chan-recv-ok: true
+      ignore-map-index-ok: true
+      ignore-type-assert-ok: true
+      ignore-names:
+        - id
+        - db
+        - w
+        - r
+        - tc
+    ireturn:
+      allow:
+        # ireturn's defaults
+        - anon
+        - error
+        - empty
+        - stdlib
+        # OpenTelemetry's and Prometheus's APIs are interfaces by design
+        - go.opentelemetry.io/otel/trace.Span
+        - go.opentelemetry.io/otel/trace.Tracer
+        - go.opentelemetry.io/otel/trace.SpanStartOption
+        - go.opentelemetry.io/otel/propagation.TextMapPropagator
+        - github.com/prometheus/client_golang/prometheus.Gauge
+    funlen:
+      lines: 60
+      statements: 40
+    gocognit:
+      min-complexity: 15
+    nestif:
+      min-complexity: 4
+    dupl:
+      threshold: 100
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    rules:
+      - path: _test\.go
+        linters:
+          - dupl
+          - err113
+          - forcetypeassert
+          - funlen
+          - goconst
+          - mnd
+          - noctx
+          - varnamelen
+
+formatters:
+  enable:
+    - gci
+    - gofumpt
+  settings:
+    gci:
+      custom-order: true
+      sections:
+        - standard
+        - default
+        - prefix(github.com/switchyard-hq/team-manager)
+  exclusions:
+    generated: strict
