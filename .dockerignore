@@ -1,0 +1,12 @@
+# The build needs only Go sources, go.mod/go.sum, api/ and resources/
+# (embedded). Everything else stays out: a smaller context builds faster,
+# and private files never reach the image.
+.claude/
+.git/
+.github/
+bin/
+coverage/
+*.md
+*.exe
+.env
+*.env
