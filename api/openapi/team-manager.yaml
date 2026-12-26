@@ -1,0 +1,622 @@
+basePath: /
+definitions:
+  APIKey:
+    properties:
+      active:
+        description: 'Whether the key works now: not revoked and not expired.'
+        example: true
+        type: boolean
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      id:
+        example: 0193f1c2-8c2f-7dd1-8b4f-2e3d4c5b6a70
+        type: string
+      name:
+        example: ci
+        type: string
+      prefix:
+        description: The key's first characters, to tell keys apart.
+        example: sk-sy-4fK2
+        type: string
+      revoked_at:
+        type: string
+      team_id:
+        example: 0193f1c2-7b1e-7cc0-9a3e-1f2d3c4b5a69
+        type: string
+    type: object
+  APIKeyList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/APIKey'
+        type: array
+    type: object
+  CreateTeamRequest:
+    properties:
+      budget_micros:
+        description: Monthly budget in micro-dollars (1 USD = 1000000).
+        example: 300000000
+        minimum: 0
+        type: integer
+      burst:
+        description: Most requests in a burst; at least rps, at most 20000.
+        example: 40
+        maximum: 20000
+        minimum: 1
+        type: integer
+      name:
+        description: Display name, 1-100 characters.
+        example: Support Assist
+        type: string
+      rps:
+        description: Requests per second the team may send, 1-10000.
+        example: 20
+        maximum: 10000
+        minimum: 1
+        type: integer
+      slug:
+        description: 'Unique short name: 3-40 lowercase letters, digits and hyphens,
+          starting with a letter.'
+        example: support-assist
+        type: string
+    required:
+    - name
+    - slug
+    type: object
+  Credential:
+    properties:
+      expires_at:
+        description: 'null: never expires'
+        type: string
+      key_hash:
+        description: Hex SHA-256 of the plaintext key; the key itself is never stored
+          or sent.
+        example: 00000000000000000000000000000000000000000000000000000000000000aa
+        type: string
+      key_id:
+        example: 0193f1c2-8c2f-7dd1-8b4f-2e3d4c5b6a70
+        type: string
+      team:
+        $ref: '#/definitions/SnapshotTeam'
+    type: object
+  Error:
+    properties:
+      code:
+        description: |-
+          invalid_request, unauthorized, too_many_attempts, invalid_service_token, not_found, conflict
+          or internal_error.
+        type: string
+      message:
+        type: string
+      type:
+        enum:
+        - invalid_request_error
+        - server_error
+        type: string
+    type: object
+  ErrorResponse:
+    properties:
+      error:
+        $ref: '#/definitions/Error'
+    type: object
+  IssueKeyRequest:
+    properties:
+      expires_at:
+        description: When the key stops working (RFC 3339, in the future); left out,
+          it never expires.
+        type: string
+      name:
+        description: What the team calls the key, 1-100 characters.
+        example: ci
+        type: string
+    required:
+    - name
+    type: object
+  IssuedAPIKey:
+    properties:
+      active:
+        description: 'Whether the key works now: not revoked and not expired.'
+        example: true
+        type: boolean
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      id:
+        example: 0193f1c2-8c2f-7dd1-8b4f-2e3d4c5b6a70
+        type: string
+      key:
+        description: 'The key. Store it now: it is never shown again.'
+        example: sk-sy-4fK2...
+        type: string
+      name:
+        example: ci
+        type: string
+      prefix:
+        description: The key's first characters, to tell keys apart.
+        example: sk-sy-4fK2
+        type: string
+      revoked_at:
+        type: string
+      team_id:
+        example: 0193f1c2-7b1e-7cc0-9a3e-1f2d3c4b5a69
+        type: string
+    type: object
+  KeySnapshot:
+    properties:
+      credentials:
+        items:
+          $ref: '#/definitions/Credential'
+        type: array
+      generated_at:
+        type: string
+    type: object
+  SnapshotTeam:
+    properties:
+      budget_micros:
+        description: Monthly budget in micro-dollars; 0 means none.
+        example: 300000000
+        type: integer
+      id:
+        example: 0193f1c2-7b1e-7cc0-9a3e-1f2d3c4b5a69
+        type: string
+      rate_limit_burst:
+        example: 40
+        type: integer
+      rate_limit_rps:
+        example: 20
+        type: integer
+      slug:
+        example: support-assist
+        type: string
+    type: object
+  Team:
+    properties:
+      archived_at:
+        description: set once archived
+        type: string
+      budget_micros:
+        example: 300000000
+        type: integer
+      burst:
+        example: 40
+        type: integer
+      created_at:
+        type: string
+      id:
+        example: 0193f1c2-7b1e-7cc0-9a3e-1f2d3c4b5a69
+        type: string
+      name:
+        example: Support Assist
+        type: string
+      rps:
+        example: 20
+        type: integer
+      slug:
+        example: support-assist
+        type: string
+    type: object
+  TeamList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Team'
+        type: array
+    type: object
+  UpdateTeamRequest:
+    properties:
+      budget_micros:
+        description: New monthly budget in micro-dollars.
+        example: 150000000
+        minimum: 0
+        type: integer
+      burst:
+        description: New burst; give rps with it.
+        example: 100
+        maximum: 20000
+        minimum: 1
+        type: integer
+      rps:
+        description: New requests per second; give burst with it.
+        example: 50
+        maximum: 10000
+        minimum: 1
+        type: integer
+    type: object
+info:
+  contact: {}
+  description: Teams, their limits and budgets, their API keys, and the internal key-snapshot
+    API.
+  license:
+    name: Apache-2.0
+  title: Switchyard team manager API
+  version: "1.0"
+paths:
+  /admin/v1/keys/{id}/revoke:
+    post:
+      parameters:
+      - description: key ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/APIKey'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such key
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: key is already revoked
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Revoke an API key
+      tags:
+      - admin
+  /admin/v1/teams:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/TeamList'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: List teams
+      tags:
+      - admin
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: the team
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/CreateTeamRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/Team'
+        "400":
+          description: invalid team
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: slug already taken
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Create a team
+      tags:
+      - admin
+  /admin/v1/teams/{id}:
+    get:
+      parameters:
+      - description: team ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Team'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such team
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Get a team
+      tags:
+      - admin
+    patch:
+      consumes:
+      - application/json
+      description: Fields left out stay as they are; rps and burst go together.
+      parameters:
+      - description: team ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: the changes
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/UpdateTeamRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Team'
+        "400":
+          description: invalid change
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such team
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: team is archived
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Change a team's limits or budget
+      tags:
+      - admin
+  /admin/v1/teams/{id}/archive:
+    post:
+      parameters:
+      - description: team ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Team'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such team
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: team is already archived
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Archive a team
+      tags:
+      - admin
+  /admin/v1/teams/{id}/keys:
+    get:
+      parameters:
+      - description: team ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/APIKeyList'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such team
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: List a team's API keys
+      tags:
+      - admin
+    post:
+      consumes:
+      - application/json
+      description: The answer holds the key itself; it is shown this once and never
+        stored.
+      parameters:
+      - description: team ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: the key
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/IssueKeyRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/IssuedAPIKey'
+        "400":
+          description: invalid key
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: missing or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such team
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: team is archived
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Issue an API key
+      tags:
+      - admin
+  /docs:
+    get:
+      produces:
+      - text/html
+      responses:
+        "200":
+          description: an HTML page
+          schema:
+            type: string
+      summary: Swagger UI for this API
+      tags:
+      - docs
+  /health:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: ok
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Liveness
+      tags:
+      - health
+  /internal/v1/key-snapshot:
+    get:
+      description: |-
+        For other Switchyard services only: the edge never routes /internal/.
+        Lists keys not revoked, of teams not archived; expired keys come with their expiry.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/KeySnapshot'
+        "401":
+          description: missing or wrong service token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - ServiceToken: []
+      summary: Every active API key with its team (internal)
+      tags:
+      - internal
+  /openapi.yaml:
+    get:
+      produces:
+      - application/yaml
+      responses:
+        "200":
+          description: the description, in YAML
+          schema:
+            type: string
+      summary: This API description
+      tags:
+      - docs
+  /ready:
+    get:
+      description: 503 once shutdown has begun.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: ok
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: shutting down
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Readiness
+      tags:
+      - health
+securityDefinitions:
+  AdminToken:
+    description: '"Bearer " followed by the admin token.'
+    in: header
+    name: Authorization
+    type: apiKey
+  ServiceToken:
+    description: '"Bearer " followed by the service token other Switchyard services
+      share.'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

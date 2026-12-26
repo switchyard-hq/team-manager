@@ -1,0 +1,126 @@
+openapi: 3.0.3
+info:
+  title: team-manager internal API
+  version: "1"
+  description: >-
+    Called by other Switchyard services only, never by clients: the edge
+    answers 404 for /internal/. Every call needs the shared service token.
+servers:
+  - url: http://team-manager:8080
+security:
+  - serviceToken: []
+paths:
+  /internal/v1/key-snapshot:
+    get:
+      operationId: getKeySnapshot
+      summary: Every active API key with its team, for the gateway's in-memory snapshot.
+      description: >-
+        Lists keys that are not revoked, of teams that are not archived.
+        Expired keys are included with their expiry; the gateway refuses them
+        once expires_at has passed. Keys are identified by their SHA-256 hash;
+        plaintext keys are never stored or sent.
+      responses:
+        "200":
+          description: The snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeySnapshot"
+              example:
+                generated_at: "2026-12-23T10:00:00Z"
+                credentials:
+                  - key_id: 0194a0b2-6c1e-7d3f-9a4b-1c2d3e4f5a6b
+                    key_hash: "00000000000000000000000000000000000000000000000000000000000000aa"
+                    expires_at: null
+                    team:
+                      id: 0194a0b2-5b0d-7c2e-8f3a-0b1c2d3e4f5a
+                      slug: search
+                      rate_limit_rps: 10
+                      rate_limit_burst: 20
+                      budget_micros: 50000000
+        "401":
+          $ref: "#/components/responses/InvalidServiceToken"
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+  responses:
+    InvalidServiceToken:
+      description: The service token is missing or wrong.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              message: a valid service token is required
+              type: invalid_request_error
+              code: invalid_service_token
+  schemas:
+    KeySnapshot:
+      type: object
+      required: [generated_at, credentials]
+      additionalProperties: false
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        credentials:
+          type: array
+          items:
+            $ref: "#/components/schemas/Credential"
+    Credential:
+      type: object
+      required: [key_id, key_hash, expires_at, team]
+      additionalProperties: false
+      properties:
+        key_id:
+          type: string
+          format: uuid
+        key_hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: hex SHA-256 of the plaintext key
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: null when the key never expires
+        team:
+          $ref: "#/components/schemas/Team"
+    Team:
+      type: object
+      required: [id, slug, rate_limit_rps, rate_limit_burst, budget_micros]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        rate_limit_rps:
+          type: integer
+          minimum: 0
+          description: 0 means no rate limit
+        rate_limit_burst:
+          type: integer
+          minimum: 0
+        budget_micros:
+          type: integer
+          minimum: 0
+          description: monthly budget in micro-dollars; 0 means none
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type, code]
+          properties:
+            message:
+              type: string
+            type:
+              type: string
+            code:
+              type: string
