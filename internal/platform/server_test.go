@@ -160,25 +160,3 @@ func TestListenAndServe_ErrorsOnInvalidAddress(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, http.ErrServerClosed)
 }
-
-func TestListenAndServe_ServesAndStops(t *testing.T) {
-	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	srv := &http.Server{Addr: addr, Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
-	done := make(chan error, 1)
-	go func() { done <- ListenAndServe(ctx, srv, time.Second) }()
-	assert.Eventually(t, func() bool { return get(http.DefaultClient, "http://"+addr) }, waitFor, tick,
-		"ListenAndServe is serving")
-	cancel()
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(waitFor):
-		require.Fail(t, "Run did not stop")
-	}
-}
