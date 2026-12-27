@@ -61,7 +61,7 @@ const (
 	// tenancyTopic is the topic team-manager publishes tenancy events to.
 	tenancyTopic = "switchyard.tenancy.v1"
 	// postgresImage must match the umbrella repo's deploy/compose.yaml.
-	postgresImage = "postgres:18-alpine"
+	postgresImage = "postgres:19-alpine"
 	// testAdminToken and testServiceToken are the tokens the service under
 	// test gets.
 	testAdminToken   = "e2e-admin-token-0123456789abcdefghij"  //nolint:gosec // a made-up token for the test service
