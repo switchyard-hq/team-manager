@@ -25,26 +25,26 @@ func writeFile(t *testing.T, content string) string {
 
 func TestLoadYAML_DecodesFile(t *testing.T) {
 	t.Parallel()
-	var cfg sampleConfig
-	require.NoError(t, LoadYAML(writeFile(t, "server:\n  addr: \":8080\"\nretries: 2\n"), &cfg))
-	assert.Equal(t, ":8080", cfg.Server.Addr)
-	assert.Equal(t, 2, cfg.Retries)
+	var loaded sampleConfig
+	require.NoError(t, LoadYAML(writeFile(t, "server:\n  addr: \":8080\"\nretries: 2\n"), &loaded))
+	assert.Equal(t, ":8080", loaded.Server.Addr)
+	assert.Equal(t, 2, loaded.Retries)
 }
 
 func TestLoadYAML_RejectsUnknownField(t *testing.T) {
 	t.Parallel()
-	var cfg sampleConfig
-	assert.Error(t, LoadYAML(writeFile(t, "server:\n  adr: \":8080\"\n"), &cfg))
+	var loaded sampleConfig
+	assert.Error(t, LoadYAML(writeFile(t, "server:\n  adr: \":8080\"\n"), &loaded))
 }
 
 func TestLoadYAML_ErrorsOnMissingFile(t *testing.T) {
 	t.Parallel()
-	var cfg sampleConfig
-	assert.Error(t, LoadYAML(filepath.Join(t.TempDir(), "nope.yaml"), &cfg))
+	var loaded sampleConfig
+	assert.Error(t, LoadYAML(filepath.Join(t.TempDir(), "nope.yaml"), &loaded))
 }
 
 func TestLoadYAML_EmptyFileIsValid(t *testing.T) {
 	t.Parallel()
-	var cfg sampleConfig
-	assert.NoError(t, LoadYAML(writeFile(t, ""), &cfg))
+	var loaded sampleConfig
+	assert.NoError(t, LoadYAML(writeFile(t, ""), &loaded))
 }

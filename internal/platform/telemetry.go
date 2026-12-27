@@ -51,14 +51,14 @@ func SetupTelemetry(ctx context.Context, service, version string, endpoints Tele
 	if endpoints.Traces == "" && endpoints.Logs == "" {
 		return telemetry, nil
 	}
-	res := resource.NewWithAttributes(semconv.SchemaURL,
+	serviceResource := resource.NewWithAttributes(semconv.SchemaURL,
 		semconv.ServiceName(service), semconv.ServiceVersion(version))
 	if endpoints.Traces != "" {
 		exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoints.Traces))
 		if err != nil {
 			return nil, fmt.Errorf("trace exporter: %w", err)
 		}
-		provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exporter), sdktrace.WithResource(res))
+		provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exporter), sdktrace.WithResource(serviceResource))
 		telemetry.Tracer = provider
 		telemetry.shutdowns = append(telemetry.shutdowns, provider.Shutdown)
 	}
@@ -68,7 +68,7 @@ func SetupTelemetry(ctx context.Context, service, version string, endpoints Tele
 			return nil, errors.Join(fmt.Errorf("log exporter: %w", err), telemetry.Shutdown(ctx))
 		}
 		provider := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)),
-			sdklog.WithResource(res))
+			sdklog.WithResource(serviceResource))
 		telemetry.LogHandler = otelslog.NewHandler(service, otelslog.WithLoggerProvider(provider))
 		telemetry.shutdowns = append(telemetry.shutdowns, provider.Shutdown)
 	}
