@@ -476,7 +476,9 @@ func TestE2E_ServesItsDocsAndMetrics(t *testing.T) {
 	spec := get(t, "", serviceURL+"/openapi.yaml")
 	require.Equal(t, http.StatusOK, spec.code)
 	assert.Contains(t, spec.body, "/internal/v1/key-snapshot")
-	assert.Equal(t, http.StatusOK, get(t, "", serviceURL+"/docs").code)
+	docs := get(t, "", serviceURL+"/docs")
+	require.Equal(t, http.StatusOK, docs.code)
+	assert.Contains(t, docs.body, `url: "/openapi.yaml"`, "Swagger UI loads the spec")
 
 	metrics := get(t, "", serviceURL+"/metrics")
 	require.Equal(t, http.StatusOK, metrics.code)

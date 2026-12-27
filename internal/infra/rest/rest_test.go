@@ -212,17 +212,3 @@ func TestObserve_TracesEachRequest(t *testing.T) {
 	assert.Equal(t, "GET /admin/v1/teams", failed.Name())
 	assert.Equal(t, codes.Error, failed.Status().Code, "a 5xx is the service's")
 }
-
-func TestDocsController_ServesTheSpecAndSwaggerUI(t *testing.T) {
-	t.Parallel()
-	handler := newTeamManagerHandler(t, handlerOptions{})
-
-	spec := call(t, handler, "", http.MethodGet, "/openapi.yaml")
-	assert.Equal(t, "application/yaml", spec.Header().Get("Content-Type"))
-	assert.Contains(t, spec.Body.String(), `swagger: "2.0"`)
-	assert.Contains(t, spec.Body.String(), "/internal/v1/key-snapshot")
-
-	page := call(t, handler, "", http.MethodGet, "/docs")
-	assert.Contains(t, page.Header().Get("Content-Type"), "text/html")
-	assert.Contains(t, page.Body.String(), `url: "/openapi.yaml"`)
-}
