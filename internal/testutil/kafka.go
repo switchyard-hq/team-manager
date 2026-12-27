@@ -23,7 +23,7 @@ const (
 	// deploy/compose.yaml. The GraalVM native build of Apache Kafka: same
 	// broker and settings, ready in about 1s with ~180 MiB (the JVM image
 	// takes ~7s and ~300 MiB; Redpanda ~2s and ~470 MiB, measured 2026-12-22).
-	KafkaImage = "apache/kafka-native:4.1.1"
+	KafkaImage = "apache/kafka-native:4.4.0"
 	// kafkaStartTimeout bounds how long the broker may take to come up.
 	kafkaStartTimeout = 2 * time.Minute
 )
