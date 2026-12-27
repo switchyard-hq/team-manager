@@ -105,11 +105,13 @@ func TestTeams_Lifecycle(t *testing.T) {
 
 	// The database holds the final state, the key only as its hash.
 	var rps, burst int
+	var budget int64
 	var archivedAt *time.Time
 	require.NoError(t, pool.QueryRow(t.Context(),
-		"SELECT rate_limit_rps, rate_limit_burst, archived_at FROM teams WHERE id = $1", teamID).
-		Scan(&rps, &burst, &archivedAt))
+		"SELECT rate_limit_rps, rate_limit_burst, budget_micros, archived_at FROM teams WHERE id = $1", teamID).
+		Scan(&rps, &burst, &budget, &archivedAt))
 	assert.Equal(t, []int{50, 100}, []int{rps, burst})
+	assert.Equal(t, int64(300000000), budget, "a PATCH changes only the fields it names")
 	assert.NotNil(t, archivedAt)
 	var keyHash string
 	var revokedAt *time.Time
@@ -156,6 +158,7 @@ func TestTeams_ListAndReadBack(t *testing.T) {
 	require.Equal(t, http.StatusOK, keys.code)
 	assert.Contains(t, keys.body, issued.decoded(t)["id"])
 	assert.NotContains(t, keys.body, issued.decoded(t)["key"], "the key is shown only when issued")
+	assert.NotContains(t, keys.body+team.body+issued.body, "hash", "the key hash never leaves the service")
 }
 
 // TestTeams_RefuseBadRequests: bad input, an unknown team, a taken slug and
@@ -171,7 +174,10 @@ func TestTeams_RefuseBadRequests(t *testing.T) {
 		want               int
 	}{
 		"bad slug":      {http.MethodPost, "/admin/v1/teams", `{"slug":"No Caps","name":"x","rps":1,"burst":1}`, 400},
+		"not json":      {http.MethodPost, "/admin/v1/teams", `{`, 400},
 		"unknown field": {http.MethodPost, "/admin/v1/teams", `{"slug":"ok-slug","extra":1}`, 400},
+		"rps no burst":  {http.MethodPatch, "/admin/v1/teams/" + uuid.NewString(), `{"rps":5}`, 400},
+		"bad expiry":    {http.MethodPost, "/admin/v1/teams/" + teamID + "/keys", `{"name":"a","expires_at":"soon"}`, 400},
 		"taken slug":    {http.MethodPost, "/admin/v1/teams", `{"slug":"` + slug + `","name":"x","rps":1,"burst":1}`, 409},
 		"unknown team":  {http.MethodGet, "/admin/v1/teams/" + uuid.NewString(), "", 404},
 		"not an id":     {http.MethodGet, "/admin/v1/teams/not-an-id", "", 404},

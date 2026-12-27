@@ -8,7 +8,6 @@ linters:
     - exhaustruct # asks to fill every struct field; zero values are idiomatic Go
     - exhaustruct_v5 # same as exhaustruct
     - gomodguard # deprecated; replaced by gomodguard_v2, which default: all enables
-    - godox # TODO comments are allowed while a phase is in progress
     - nlreturn # asks for a blank line before return/break/continue
     - noinlineerr # forbids `if err := f(); err != nil`, an idiomatic Go form
     - nonamedreturns # named results are sometimes the clearest documentation

@@ -86,7 +86,7 @@ func TestLogger_RedactsSecretInsideLoggedStruct(t *testing.T) {
 func TestLogger_RedactsSecretValueUnderAnyKey(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	newLogger(&buf, "info").Info("cfg", "provider_key", Secret("AIza-real"))
+	newLogger(&buf, "info").Info("loaded", "provider_key", Secret("AIza-real"))
 	assert.NotContains(t, buf.String(), "AIza-real")
 }
 

@@ -30,7 +30,7 @@ CONTRACTS      = events/tenancy-event.v1.json http/team-manager-internal.v1.yaml
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
 
-all: clean tidy docs lint test build ## Everything a PR needs, no Docker (coverage needs test-integration: make cover).
+all: clean tidy docs lint test build ## Everything a PR needs, no Docker (coverage needs test-integration and test-e2e: make cover).
 
 # ---- Code -------------------------------------------------------------------
 
@@ -79,12 +79,13 @@ test-integration: ## Integration tests (needs Docker); coverage data in coverage
 	@rm -rf coverage/integration && mkdir -p coverage/integration
 	$(GO) test $(RACE) -tags=integration -cover -coverpkg=./internal/... $(addprefix ./,$(INTEGRATION_PKGS)) -args -test.gocoverdir="$(CURDIR)/coverage/integration"
 
-test-e2e: ## End-to-end spec (needs Docker): the real service over PostgreSQL and Kafka.
-	$(GO) test $(RACE) -tags=e2e -count=1 ./cmd/team-manager/
+test-e2e: ## End-to-end spec (needs Docker): the real service over PostgreSQL and Kafka; coverage data in coverage/e2e.
+	@rm -rf coverage/e2e && mkdir -p coverage/e2e
+	$(GO) test $(RACE) -tags=e2e -count=1 -cover -coverpkg=./internal/... ./cmd/team-manager/ -args -test.gocoverdir="$(CURDIR)/coverage/e2e"
 
-cover: ## Merge the coverage data; fail under COVER_MIN percent.
+cover: ## Merge the unit, integration and e2e coverage data; fail under COVER_MIN percent.
 	$(GO) tool covdata textfmt -o coverage/coverage.out \
-		-i=coverage/unit$(if $(wildcard coverage/integration/*),$(COMMA)coverage/integration)
+		-i=coverage/unit$(if $(wildcard coverage/integration/*),$(COMMA)coverage/integration)$(if $(wildcard coverage/e2e/*),$(COMMA)coverage/e2e)
 	@$(GO) tool cover -func=coverage/coverage.out | tail -n 1 | awk -v min=$(COVER_MIN) \
 		'{ total = $$NF + 0; print "coverage " total "% (minimum " min "%)"; exit total < min }'
 

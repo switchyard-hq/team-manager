@@ -115,11 +115,13 @@ jobs:
           go-version-file: go.mod
       - name: Run integration and e2e tests (Testcontainers)
         run: make test-integration test-e2e RACE=-race
-      - name: Upload integration coverage
+      - name: Upload integration and e2e coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-integration
-          path: coverage/integration
+          name: coverage-integration-e2e
+          path: |
+            coverage/integration
+            coverage/e2e
           include-hidden-files: true
           if-no-files-found: error
 
@@ -146,12 +148,12 @@ jobs:
         with:
           name: coverage-unit
           path: coverage/unit
-      - name: Download integration coverage
+      - name: Download integration and e2e coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage-integration
-          path: coverage/integration
-      - name: Merge coverage and enforce 80% overall
+          name: coverage-integration-e2e
+          path: coverage
+      - name: Merge unit, integration and e2e coverage and enforce 80% overall
         run: make cover
       - name: Run SonarQube analysis
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0

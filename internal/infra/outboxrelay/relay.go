@@ -81,7 +81,7 @@ func (r *Relay) drain(ctx context.Context) {
 		published, err := r.outbox.Relay(ctx, r.opts.BatchSize, r.publish)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.log.ErrorContext(ctx, "relay outbox", slog.Any("error", err))
+				r.log.ErrorContext(ctx, "outbox relay failed; retrying at the next tick", slog.Any("error", err))
 			}
 			return
 		}

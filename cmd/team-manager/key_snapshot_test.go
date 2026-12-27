@@ -155,8 +155,10 @@ func TestKeySnapshot_ResponseMatchesTheContract(t *testing.T) {
 // withNullable rewrites into JSON Schema's own form.
 func contractSchema(t *testing.T, name string) *jsonschema.Schema {
 	t.Helper()
-	const location = "team-manager-internal.v1.yaml"
-	content, err := os.ReadFile(filepath.Join("..", "..", "resources", "contracts", "http", location))
+	const fileName = "team-manager-internal.v1.yaml"
+	// An absolute URL, so the contract's $refs resolve the same on every OS.
+	const location = "https://contracts.switchyard.local/http/" + fileName
+	content, err := os.ReadFile(filepath.Join("..", "..", "resources", "contracts", "http", fileName))
 	require.NoError(t, err)
 	var document map[string]any
 	require.NoError(t, yaml.Unmarshal(content, &document))
