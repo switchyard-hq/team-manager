@@ -54,7 +54,9 @@ lint: ## Run every linter, test files included.
 
 check-contracts: ## Check resources/contracts matches the canonical contracts in the switchyard repo.
 	@for contract in $(CONTRACTS); do \
-		curl -fsS "$(CONTRACTS_URL)/$$contract" | diff -u - "resources/contracts/$$contract" \
+		canonical=$$(curl -fsS --retry 3 --retry-all-errors "$(CONTRACTS_URL)/$$contract") \
+			|| { echo "could not download switchyard's contracts/$$contract"; exit 1; }; \
+		printf '%s\n' "$$canonical" | diff -u - "resources/contracts/$$contract" \
 			|| { echo "resources/contracts/$$contract differs from switchyard's contracts/$$contract"; exit 1; }; \
 	done; echo "contracts match"
 
