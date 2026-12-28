@@ -9,7 +9,20 @@
 
 # Local secrets; never committed
 .env
+.env.*
 *.env
+*.pem
 
 # Binaries built in place (go build on Windows)
 *.exe
+
+# Test binaries and profiles (go test -c, -cpuprofile)
+*.test
+*.prof
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
