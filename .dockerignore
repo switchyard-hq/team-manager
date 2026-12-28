@@ -9,4 +9,10 @@ coverage/
 *.md
 *.exe
 .env
+.env.*
 *.env
+*.pem
+*.test
+*.prof
+.idea/
+.vscode/
