@@ -79,7 +79,7 @@ WHERE api_keys.revoked_at IS NULL
 
 -- name: InsertAuditEvent :exec
 -- Records an admin action.
-INSERT INTO audit_events (actor, action, team_id, subject_id, occurred_at) VALUES ($1, $2, $3, $4, $5);
+INSERT INTO audit_events (actor, action, team_id, subject_id, detail, occurred_at) VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: InsertOutboxMessage :exec
 -- Queues a domain event for publishing.

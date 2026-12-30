@@ -73,7 +73,7 @@ func (q *Queries) ActiveCredentials(ctx context.Context) ([]ActiveCredentialsRow
 }
 
 const insertAuditEvent = `-- name: InsertAuditEvent :exec
-INSERT INTO audit_events (actor, action, team_id, subject_id, occurred_at) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO audit_events (actor, action, team_id, subject_id, detail, occurred_at) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertAuditEventParams struct {
@@ -81,6 +81,7 @@ type InsertAuditEventParams struct {
 	Action     string
 	TeamID     *string
 	SubjectID  *string
+	Detail     *string
 	OccurredAt time.Time
 }
 
@@ -91,6 +92,7 @@ func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventPara
 		arg.Action,
 		arg.TeamID,
 		arg.SubjectID,
+		arg.Detail,
 		arg.OccurredAt,
 	)
 	return err

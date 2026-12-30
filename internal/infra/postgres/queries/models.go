@@ -26,6 +26,7 @@ type AuditEvent struct {
 	TeamID     *string
 	SubjectID  *string
 	OccurredAt time.Time
+	Detail     *string
 }
 
 type OutboxMessage struct {
@@ -36,6 +37,23 @@ type OutboxMessage struct {
 	Payload     []byte
 	OccurredAt  time.Time
 	PublishedAt *time.Time
+}
+
+type Person struct {
+	ID             string
+	Email          string
+	Role           string
+	AccountIssuer  *string
+	AccountSubject *string
+	AddedAt        time.Time
+	RemovedAt      *time.Time
+}
+
+type Session struct {
+	TokenHash string
+	PersonID  string
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 type Team struct {
