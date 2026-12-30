@@ -36,7 +36,6 @@ definitions:
   AddPersonRequest:
     properties:
       email:
-        description: The address of their company account.
         example: sara@example.com
         type: string
       role:
@@ -82,6 +81,18 @@ definitions:
         - $ref: '#/definitions/CheckedPerson'
         description: Null when nobody is signed in with the session.
         x-nullable: true
+    type: object
+  ChoosePasswordRequest:
+    properties:
+      password:
+        example: four words in a row
+        type: string
+      secret:
+        description: The link's secret, as the admin got it.
+        type: string
+    required:
+    - password
+    - secret
     type: object
   CreateTeamRequest:
     properties:
@@ -131,12 +142,24 @@ definitions:
       team:
         $ref: '#/definitions/SnapshotTeam'
     type: object
+  Credentials:
+    properties:
+      email:
+        example: sara@example.com
+        type: string
+      password:
+        example: four words in a row
+        type: string
+    required:
+    - email
+    - password
+    type: object
   Error:
     properties:
       code:
         description: |-
-          invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict
-          or internal_error.
+          invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict,
+          wrong_credentials, waiting_for_admin or internal_error.
         type: string
       message:
         type: string
@@ -216,24 +239,39 @@ definitions:
         - admin
         type: string
     type: object
+  PasswordLink:
+    properties:
+      expires_at:
+        type: string
+      secret:
+        type: string
+    type: object
   Person:
     properties:
       added_at:
+        description: When they signed up or were added.
         type: string
       email:
         example: sara@example.com
         type: string
-      has_signed_in:
-        description: Whether they have signed in at least once.
-        type: boolean
       id:
         example: 0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a
         type: string
       role:
+        description: Left out while they wait for an admin.
         enum:
         - member
         - approver
         - admin
+        type: string
+      status:
+        description: |-
+          waiting: signed up, and an admin has to give them a role; invited: added by an admin, and has to choose
+          a password with a link; active: can sign in.
+        enum:
+        - waiting
+        - invited
+        - active
         type: string
     type: object
   PersonList:
@@ -250,13 +288,6 @@ definitions:
         type: string
     required:
     - session
-    type: object
-  SignInOptions:
-    properties:
-      company_login:
-        description: Whether a company login is set up; if not, only the admin token
-          works.
-        type: boolean
     type: object
   SnapshotTeam:
     properties:
@@ -401,6 +432,36 @@ paths:
       summary: Who is signed in
       tags:
       - sign-in
+  /admin/v1/password:
+    post:
+      consumes:
+      - application/json
+      description: The link works once. Every session of the person ends.
+      parameters:
+      - description: the link's secret and the new password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ChoosePasswordRequest'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: weak password
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: sent by another site
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: the link was used, replaced or has expired
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Choose a password with a link from an admin
+      tags:
+      - sign-in
   /admin/v1/people:
     get:
       produces:
@@ -420,13 +481,13 @@ paths:
             $ref: '#/definitions/ErrorResponse'
       security:
       - AdminToken: []
-      summary: List the people who may use the console
+      summary: List the people who may use the console, and who is waiting to
       tags:
       - people
     post:
       consumes:
       - application/json
-      description: They sign in with the company account that has this email address.
+      description: They choose their password with a link from /admin/v1/people/{id}/password-link.
       parameters:
       - description: the person
         in: body
@@ -463,14 +524,16 @@ paths:
             $ref: '#/definitions/ErrorResponse'
       security:
       - AdminToken: []
-      summary: Let a person sign in
+      summary: Give a person access before they ask
       tags:
       - people
   /admin/v1/people/{id}:
     patch:
       consumes:
       - application/json
-      description: It counts from their next request on.
+      description: |-
+        It counts from their next request on. Anyone can sign up with any address, so check with the
+        person that it was them before letting them in.
       parameters:
       - description: person ID
         in: path
@@ -516,7 +579,50 @@ paths:
             $ref: '#/definitions/ErrorResponse'
       security:
       - AdminToken: []
-      summary: Change a person's role
+      summary: Change a person's role, or let in who is waiting
+      tags:
+      - people
+  /admin/v1/people/{id}/password-link:
+    post:
+      description: |-
+        For a person who has none yet or forgot theirs. It works once, for 24 hours, and replaces an
+        earlier one. Whoever has it can sign in as that person, so give it to nobody else.
+      parameters:
+      - description: person ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/PasswordLink'
+        "401":
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such person
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: person is removed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Make a link to choose a password with
       tags:
       - people
   /admin/v1/people/{id}/remove:
@@ -552,55 +658,39 @@ paths:
             $ref: '#/definitions/ErrorResponse'
       security:
       - AdminToken: []
-      summary: Take a person's access away and sign them out
+      summary: Take a person's access away and sign them out, or turn down who is
+        waiting
       tags:
       - people
   /admin/v1/sign-in:
-    get:
-      description: 'For browsers: goes to the company login, which comes back to /admin/v1/sign-in/callback.'
-      responses:
-        "302":
-          description: Found
-        "404":
-          description: no company login is set up
-          schema:
-            $ref: '#/definitions/ErrorResponse'
-      summary: Sign in with a company account
-      tags:
-      - sign-in
-  /admin/v1/sign-in/callback:
-    get:
-      description: The company login sends the browser here; it goes on to the console,
-        signed in.
-      parameters:
-      - description: ties the answer to the browser that asked
-        in: query
-        name: state
-        type: string
-      - description: redeemed for who signed in
-        in: query
-        name: code
-        type: string
-      responses:
-        "302":
-          description: Found
-        "404":
-          description: no company login is set up
-          schema:
-            $ref: '#/definitions/ErrorResponse'
-      summary: Finish signing in
-      tags:
-      - sign-in
-  /admin/v1/sign-in/options:
-    get:
-      produces:
+    post:
+      consumes:
       - application/json
+      description: Sets the session cookie, which every service behind /admin/ accepts.
+      parameters:
+      - description: the email and password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/Credentials'
       responses:
-        "200":
-          description: OK
+        "204":
+          description: No Content
+        "400":
+          description: not a sign-in
           schema:
-            $ref: '#/definitions/SignInOptions'
-      summary: How one can sign in
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'wrong_credentials: wrong email or password, or locked out'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'waiting_for_admin: no admin has let them in; or sent by another
+            site'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Sign in with an email and password
       tags:
       - sign-in
   /admin/v1/sign-out:
@@ -613,6 +703,38 @@ paths:
           schema:
             $ref: '#/definitions/ErrorResponse'
       summary: End the session
+      tags:
+      - sign-in
+  /admin/v1/sign-up:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        An admin has to let the person in before they can sign in. The answer is the same for an
+        address that is already known, for which nothing changes.
+      parameters:
+      - description: the email and a new password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/Credentials'
+      responses:
+        "202":
+          description: Accepted
+        "400":
+          description: invalid email or weak password
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: sent by another site
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many people are waiting for an admin
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Ask for access to the console
       tags:
       - sign-in
   /admin/v1/teams:

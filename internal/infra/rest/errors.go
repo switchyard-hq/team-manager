@@ -16,6 +16,8 @@ const (
 	codeInvalidServiceToken = "invalid_service_token"
 	codeNotFound            = "not_found"
 	codeConflict            = "conflict"
+	codeWrongCredentials    = "wrong_credentials" //nolint:gosec // an error code
+	codeWaitingForAdmin     = "waiting_for_admin"
 )
 
 // Error types, by status class.
@@ -33,8 +35,8 @@ type errorBody struct {
 type wireError struct {
 	Message string `json:"message"`
 	Type    string `enums:"invalid_request_error,server_error" json:"type"`
-	// invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict
-	// or internal_error.
+	// invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict,
+	// wrong_credentials, waiting_for_admin or internal_error.
 	Code string `json:"code"`
 } //	@name	Error
 

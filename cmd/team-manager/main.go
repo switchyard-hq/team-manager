@@ -1,6 +1,6 @@
 // Command team-manager runs Switchyard's team manager: operators create
 // teams, set their limits and budgets, and issue and revoke their API keys
-// through the admin API, signed in with their company account. Every change is written with its domain events to
+// through the admin API, signed in with an email and password. Every change is written with its domain events to
 // an outbox in PostgreSQL and relayed to Kafka; the gateways load the
 // active keys from the internal key-snapshot API.
 //
@@ -21,7 +21,6 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -36,9 +35,9 @@ import (
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/infra/metrics"
 	"github.com/switchyard-hq/team-manager/internal/infra/outboxrelay"
+	"github.com/switchyard-hq/team-manager/internal/infra/passwords"
 	"github.com/switchyard-hq/team-manager/internal/infra/postgres"
 	"github.com/switchyard-hq/team-manager/internal/infra/rest"
-	"github.com/switchyard-hq/team-manager/internal/integrations/companylogin"
 	"github.com/switchyard-hq/team-manager/internal/platform"
 	"github.com/switchyard-hq/team-manager/resources/database"
 )
@@ -204,7 +203,7 @@ type services struct {
 	outboxRelay *outboxrelay.Relay
 	// peopleAdmin says who may use the console.
 	peopleAdmin *peopleadmin.Service
-	// signIn signs them in with their company account.
+	// signIn signs them up, in and out.
 	signIn        *signin.Service
 	signInOptions rest.SignInOptions
 	adminAuth     *rest.AdminAuth
@@ -223,11 +222,11 @@ func newServices(
 	if err != nil {
 		return services{}, fmt.Errorf("admin_api: %w", err)
 	}
-	login, companyLoginOn, err := settings.CompanyLogin.settings(getenv)
+	secureCookies, err := settings.SignIn.secureCookies(getenv)
 	if err != nil {
-		return services{}, fmt.Errorf("company_login: %w", err)
+		return services{}, fmt.Errorf("sign_in: %w", err)
 	}
-	signIn := signin.NewService(companylogin.New(login), repository, settings.CompanyLogin.SessionLifetime, time.Now)
+	signIn := signin.NewService(passwords.NewHasher(), repository, settings.SignIn.SessionLifetime, time.Now, newID)
 	adminAuth, err := rest.NewAdminAuth(adminToken, signIn, settings.AdminAPI.MaxFailures,
 		tenancyMetrics.Auditor(repository), time.Now, logger)
 	if err != nil {
@@ -247,15 +246,13 @@ func newServices(
 		outboxRelay: outboxrelay.New(postgres.NewOutbox(outside.databasePool, time.Now),
 			tenancyMetrics.Producer(outside.eventProducer),
 			outboxrelay.Options{Interval: settings.Outbox.Interval, BatchSize: settings.Outbox.BatchSize}, logger),
-		peopleAdmin: peopleadmin.NewService(repository, time.Now, newID),
-		signIn:      signIn,
-		signInOptions: rest.SignInOptions{
-			CompanyLogin: companyLoginOn, SecureCookies: strings.HasPrefix(login.RedirectURL, "https://"),
-		},
-		adminAuth:   adminAuth,
-		serviceAuth: serviceAuth,
-		tracing:     tracing,
-		logger:      logger,
+		peopleAdmin:   peopleadmin.NewService(repository, time.Now, newID),
+		signIn:        signIn,
+		signInOptions: rest.SignInOptions{SecureCookies: secureCookies},
+		adminAuth:     adminAuth,
+		serviceAuth:   serviceAuth,
+		tracing:       tracing,
+		logger:        logger,
 	}, nil
 }
 

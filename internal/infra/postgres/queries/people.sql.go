@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+const countWaiting = `-- name: CountWaiting :one
+SELECT count(*) FROM people WHERE role IS NULL AND removed_at IS NULL
+`
+
+// How many people wait for an admin.
+func (q *Queries) CountWaiting(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countWaiting)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
 DELETE FROM sessions WHERE expires_at <= $1
 `
@@ -43,24 +55,26 @@ func (q *Queries) DeleteSessionsOfPerson(ctx context.Context, personID string) e
 
 const insertPerson = `-- name: InsertPerson :exec
 
-INSERT INTO people (id, email, role, added_at) VALUES ($1, $2, $3, $4)
+INSERT INTO people (id, email, role, password_hash, added_at) VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertPersonParams struct {
-	ID      string
-	Email   string
-	Role    string
-	AddedAt time.Time
+	ID           string
+	Email        string
+	Role         *string
+	PasswordHash *string
+	AddedAt      time.Time
 }
 
-// People and their sessions. Lookups use uq_people_email, uq_people_account
-// and the primary keys.
+// People and their sessions. Lookups use uq_people_email,
+// uq_people_password_link and the primary keys.
 // Saves a new person.
 func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) error {
 	_, err := q.db.Exec(ctx, insertPerson,
 		arg.ID,
 		arg.Email,
 		arg.Role,
+		arg.PasswordHash,
 		arg.AddedAt,
 	)
 	return err
@@ -88,14 +102,27 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	return err
 }
 
+const passwordHash = `-- name: PasswordHash :one
+SELECT password_hash FROM people WHERE email = $1 AND removed_at IS NULL
+`
+
+// The password hash of the person with this email, to check a password.
+func (q *Queries) PasswordHash(ctx context.Context, email string) (*string, error) {
+	row := q.db.QueryRow(ctx, passwordHash, email)
+	var password_hash *string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
 const people = `-- name: People :many
-SELECT id, email, role, account_issuer, account_subject, added_at, removed_at
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
 FROM people
 WHERE removed_at IS NULL
 ORDER BY email
 `
 
-// Lists everyone who has access, by email.
+// Lists everyone who has access or waits for it, by email.
 func (q *Queries) People(ctx context.Context) ([]Person, error) {
 	rows, err := q.db.Query(ctx, people)
 	if err != nil {
@@ -109,10 +136,13 @@ func (q *Queries) People(ctx context.Context) ([]Person, error) {
 			&i.ID,
 			&i.Email,
 			&i.Role,
-			&i.AccountIssuer,
-			&i.AccountSubject,
 			&i.AddedAt,
 			&i.RemovedAt,
+			&i.PasswordHash,
+			&i.PasswordLinkHash,
+			&i.PasswordLinkExpiresAt,
+			&i.FailedSignIns,
+			&i.LockedUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -124,9 +154,63 @@ func (q *Queries) People(ctx context.Context) ([]Person, error) {
 	return items, nil
 }
 
+const personByEmailForUpdate = `-- name: PersonByEmailForUpdate :one
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
+FROM people
+WHERE email = $1 AND removed_at IS NULL
+FOR UPDATE
+`
+
+// Loads who has access, or waits for it, with this email; locks the row.
+func (q *Queries) PersonByEmailForUpdate(ctx context.Context, email string) (Person, error) {
+	row := q.db.QueryRow(ctx, personByEmailForUpdate, email)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Role,
+		&i.AddedAt,
+		&i.RemovedAt,
+		&i.PasswordHash,
+		&i.PasswordLinkHash,
+		&i.PasswordLinkExpiresAt,
+		&i.FailedSignIns,
+		&i.LockedUntil,
+	)
+	return i, err
+}
+
+const personByPasswordLinkForUpdate = `-- name: PersonByPasswordLinkForUpdate :one
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
+FROM people
+WHERE password_link_hash = $1 AND removed_at IS NULL
+FOR UPDATE
+`
+
+// Loads who a password link was made for; locks the row.
+func (q *Queries) PersonByPasswordLinkForUpdate(ctx context.Context, passwordLinkHash *string) (Person, error) {
+	row := q.db.QueryRow(ctx, personByPasswordLinkForUpdate, passwordLinkHash)
+	var i Person
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Role,
+		&i.AddedAt,
+		&i.RemovedAt,
+		&i.PasswordHash,
+		&i.PasswordLinkHash,
+		&i.PasswordLinkExpiresAt,
+		&i.FailedSignIns,
+		&i.LockedUntil,
+	)
+	return i, err
+}
+
 const personBySession = `-- name: PersonBySession :one
-SELECT people.id, people.email, people.role, people.account_issuer, people.account_subject,
-       people.added_at, people.removed_at
+SELECT people.id, people.email, people.role, people.added_at, people.removed_at, people.password_hash,
+       people.password_link_hash, people.password_link_expires_at, people.failed_sign_ins, people.locked_until
 FROM sessions
 JOIN people ON people.id = sessions.person_id
 WHERE sessions.token_hash = $1
@@ -147,16 +231,20 @@ func (q *Queries) PersonBySession(ctx context.Context, arg PersonBySessionParams
 		&i.ID,
 		&i.Email,
 		&i.Role,
-		&i.AccountIssuer,
-		&i.AccountSubject,
 		&i.AddedAt,
 		&i.RemovedAt,
+		&i.PasswordHash,
+		&i.PasswordLinkHash,
+		&i.PasswordLinkExpiresAt,
+		&i.FailedSignIns,
+		&i.LockedUntil,
 	)
 	return i, err
 }
 
 const personForUpdate = `-- name: PersonForUpdate :one
-SELECT id, email, role, account_issuer, account_subject, added_at, removed_at
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
 FROM people
 WHERE id = $1
 FOR UPDATE
@@ -170,58 +258,33 @@ func (q *Queries) PersonForUpdate(ctx context.Context, id string) (Person, error
 		&i.ID,
 		&i.Email,
 		&i.Role,
-		&i.AccountIssuer,
-		&i.AccountSubject,
 		&i.AddedAt,
 		&i.RemovedAt,
-	)
-	return i, err
-}
-
-const personSigningInForUpdate = `-- name: PersonSigningInForUpdate :one
-SELECT id, email, role, account_issuer, account_subject, added_at, removed_at
-FROM people
-WHERE removed_at IS NULL
-  AND ((account_issuer = $1::text AND account_subject = $2::text)
-       OR email = $3::text)
-ORDER BY (account_issuer = $1::text AND account_subject = $2::text) DESC NULLS LAST
-LIMIT 1
-FOR UPDATE
-`
-
-type PersonSigningInForUpdateParams struct {
-	Issuer  string
-	Subject string
-	Email   string
-}
-
-// Finds who an account belongs to: the person tied to it, else the person
-// with its email. Locks the row until the transaction ends.
-func (q *Queries) PersonSigningInForUpdate(ctx context.Context, arg PersonSigningInForUpdateParams) (Person, error) {
-	row := q.db.QueryRow(ctx, personSigningInForUpdate, arg.Issuer, arg.Subject, arg.Email)
-	var i Person
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.Role,
-		&i.AccountIssuer,
-		&i.AccountSubject,
-		&i.AddedAt,
-		&i.RemovedAt,
+		&i.PasswordHash,
+		&i.PasswordLinkHash,
+		&i.PasswordLinkExpiresAt,
+		&i.FailedSignIns,
+		&i.LockedUntil,
 	)
 	return i, err
 }
 
 const updatePerson = `-- name: UpdatePerson :exec
-UPDATE people SET role = $2, account_issuer = $3, account_subject = $4, removed_at = $5 WHERE id = $1
+UPDATE people
+SET role = $2, removed_at = $3, password_hash = $4, password_link_hash = $5,
+    password_link_expires_at = $6, failed_sign_ins = $7, locked_until = $8
+WHERE id = $1
 `
 
 type UpdatePersonParams struct {
-	ID             string
-	Role           string
-	AccountIssuer  *string
-	AccountSubject *string
-	RemovedAt      *time.Time
+	ID                    string
+	Role                  *string
+	RemovedAt             *time.Time
+	PasswordHash          *string
+	PasswordLinkHash      *string
+	PasswordLinkExpiresAt *time.Time
+	FailedSignIns         int32
+	LockedUntil           *time.Time
 }
 
 // Saves a changed person (by primary key).
@@ -229,9 +292,12 @@ func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) erro
 	_, err := q.db.Exec(ctx, updatePerson,
 		arg.ID,
 		arg.Role,
-		arg.AccountIssuer,
-		arg.AccountSubject,
 		arg.RemovedAt,
+		arg.PasswordHash,
+		arg.PasswordLinkHash,
+		arg.PasswordLinkExpiresAt,
+		arg.FailedSignIns,
+		arg.LockedUntil,
 	)
 	return err
 }

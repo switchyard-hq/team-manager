@@ -101,14 +101,18 @@ func routes(c Controllers) []route { //nolint:varnamelen // c is read once per l
 			route{Method: http.MethodPost, Path: "/admin/v1/people", Handler: guard(c.People.addPerson)},
 			route{Method: http.MethodPatch, Path: "/admin/v1/people/{id}", Handler: guard(c.People.changeRole)},
 			route{Method: http.MethodPost, Path: "/admin/v1/people/{id}/remove", Handler: guard(c.People.removePerson)},
+			route{
+				Method: http.MethodPost, Path: "/admin/v1/people/{id}/password-link",
+				Handler: guard(c.People.createPasswordLink),
+			},
 		)
 	}
 	if c.SignIn != nil {
 		table = append(table,
 			route{Method: http.MethodGet, Path: "/admin/v1/me", Handler: c.SignIn.adminAuth.guard(c.SignIn.me)},
-			route{Method: http.MethodGet, Path: "/admin/v1/sign-in", Handler: c.SignIn.signIn},
-			route{Method: http.MethodGet, Path: "/admin/v1/sign-in/options", Handler: c.SignIn.options},
-			route{Method: http.MethodGet, Path: SignInCallbackPath, Handler: c.SignIn.callback},
+			route{Method: http.MethodPost, Path: "/admin/v1/sign-up", Handler: c.SignIn.signUp},
+			route{Method: http.MethodPost, Path: "/admin/v1/sign-in", Handler: c.SignIn.signIn},
+			route{Method: http.MethodPost, Path: "/admin/v1/password", Handler: c.SignIn.choosePassword},
 			route{Method: http.MethodPost, Path: "/admin/v1/sign-out", Handler: c.SignIn.signOut},
 			route{
 				Method: http.MethodPost, Path: "/internal/v1/session-check",

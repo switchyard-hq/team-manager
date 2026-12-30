@@ -1,6 +1,6 @@
 # Switchyard team manager
 
-**Who may call, how fast, and how much.** The team manager is the [Switchyard](https://github.com/switchyard-hq/switchyard) service that owns teams and their API keys: operators sign in with their company account, create teams, set their rate limits and monthly budgets, and issue and revoke their keys through the admin API. Every change is audited and published as a tenancy event, and the gateways load the active keys from its internal key-snapshot API.
+**Who may call, how fast, and how much.** The team manager is the [Switchyard](https://github.com/switchyard-hq/switchyard) service that owns teams and their API keys: operators sign up and in to the console, create teams, set their rate limits and monthly budgets, and issue and revoke their keys through the admin API. Every change is audited and published as a tenancy event, and the gateways load the active keys from its internal key-snapshot API.
 
 [![Quality checks](https://github.com/switchyard-hq/team-manager/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/team-manager/actions/workflows/quality-checks.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_team-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_team-manager)
@@ -14,7 +14,6 @@ edge (/admin/ except the ledger's reports) ──▶ team-manager ──▶ Post
 team-manager ──(outbox relay; Kafka: switchyard.tenancy.v1)──▶ llm-gateway
 llm-gateway ──GET /internal/v1/key-snapshot──▶ team-manager
 usage-ledger, knowledge-base ──POST /internal/v1/session-check──▶ team-manager
-team-manager ──OpenID Connect──▶ the company login
 ```
 
 It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
@@ -32,7 +31,9 @@ It talks to the other services only through these contracts, whose canonical cop
 | Keys stay secret | A key is shown once, when issued; only its SHA-256 hash is stored, and neither is ever published | `TestTeams_Lifecycle`, `TestTeams_ListAndReadBack` |
 | Events, exactly when committed | An outbox relay publishes each change's events to Kafka in order, after the change commits | `TestTeams_Lifecycle`, `internal/infra/postgres` |
 | Key snapshot | `GET /internal/v1/key-snapshot` lists keys not revoked of teams not archived, with their expiry and their team's limits and budget, behind the shared service token | `TestKeySnapshot_*` |
-| Company sign-in | People an admin has added sign in with their Google, Microsoft or other OpenID Connect account and get a 12-hour session; anyone else is refused and audited | `TestSignIn_*` |
+| Sign-up | Anyone can ask for access with an email and password; they get in once an admin gives them a role. The answer never says who already has an account | `TestSignUp_*` |
+| Sign-in | A password starts a 12-hour session. Passwords are stored as Argon2id hashes; ten wrong ones in a row lock the account for 15 minutes. Signing in, and being refused with a known address, is audited | `TestSignIn_*` |
+| Password links | An admin's link lets a person choose a first or a new password: once, within 24 hours | `TestPasswordLink_*` |
 | Roles | A member or approver may look, only an admin may change anything; a new role or removal counts from the next request | `TestPeople_*` |
 | Audit log | Every change names the person who made it (`admin` for the admin token) | `TestSignIn_AuditLogNamesThePerson` |
 | Session check | `POST /internal/v1/session-check` tells the other services who a session belongs to | `TestSessionCheck_ResponseMatchesTheContract` |
@@ -47,11 +48,13 @@ It talks to the other services only through these contracts, whose canonical cop
 | `POST /admin/v1/teams/{id}/archive` | admin | archive a team |
 | `GET, POST /admin/v1/teams/{id}/keys` | admin | list, issue a team's keys |
 | `POST /admin/v1/keys/{id}/revoke` | admin | revoke a key |
-| `GET, POST /admin/v1/people` | admin | list, add the people who may sign in |
-| `PATCH /admin/v1/people/{id}`, `POST /admin/v1/people/{id}/remove` | admin | change a role, take access away |
+| `GET, POST /admin/v1/people` | admin | list everyone, waiting included; give someone access before they ask |
+| `PATCH /admin/v1/people/{id}`, `POST /admin/v1/people/{id}/remove` | admin | let in who is waiting or change a role; take access away |
+| `POST /admin/v1/people/{id}/password-link` | admin | a link to choose a password with, shown once |
 | `GET /admin/v1/me` | admin | who is signed in |
-| `GET /admin/v1/sign-in`, `GET /admin/v1/sign-in/callback` | none | go to the company login and come back signed in |
-| `GET /admin/v1/sign-in/options`, `POST /admin/v1/sign-out` | none | whether a company login is set up; end the session |
+| `POST /admin/v1/sign-up` | none | ask for access |
+| `POST /admin/v1/sign-in`, `POST /admin/v1/sign-out` | none | start and end a session |
+| `POST /admin/v1/password` | a password link | choose a password |
 | `POST /internal/v1/session-check` | service token | who a console session belongs to (never routed by the edge) |
 | `GET /internal/v1/key-snapshot` | service token | the gateways' key loader (never routed by the edge) |
 | `GET /health`, `GET /ready` | none | liveness; readiness (the database answers) |
@@ -60,25 +63,24 @@ It talks to the other services only through these contracts, whose canonical cop
 
 *admin* is a signed-in person's session cookie (reading: any role; changing: admins) or `Authorization: Bearer <admin token>`.
 
-## Signing in with a company account
+## Signing up and in
 
-Works with any OpenID Connect provider. Register a web application there, with the redirect URL `<public URL>/admin/v1/sign-in/callback`, then set the `SWITCHYARD_LOGIN_*` and `SWITCHYARD_PUBLIC_URL` variables below.
+1. A person signs up in the console with their email and a password (12 characters or more). They now wait: nothing opens yet.
+2. An admin gives them a role on the *People* page, or turns them down. **Check with the person first**: no email is sent, so nothing proves the address is theirs.
+3. They sign in. A new role, or removing them, counts from their next request.
 
-| Provider | Issuer URL | Also |
-|---|---|---|
-| Google Workspace | `https://accounts.google.com` | an OAuth client of type *Web application* |
-| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant ID>/v2.0` (one tenant, not `common`) | in *Token configuration*, add the optional ID-token claims `email` and `xms_edov`, which says the address is verified |
+An admin can also add someone first and send them a password link. The same link replaces a forgotten password. Whoever has the link can sign in as that person, so send it to them privately.
 
-Only people an admin has added can sign in, so add the first admin with the admin token:
+The first admin signs up like anyone else and is let in with the admin token, in the console or like this:
 
 ```sh
-curl -X POST "$PUBLIC_URL/admin/v1/people" -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' -d '{"email":"sara@example.com","role":"admin"}'
+curl -X PATCH "$PUBLIC_URL/admin/v1/people/<id>" -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"role":"admin"}'   # the id is in GET /admin/v1/people
 ```
 
-The first sign-in is matched by the verified email address. It ties the person to the account's permanent ID, so someone who gets the same address later does not get in. Keep the admin token for scripts and for when the company login is down.
+Anyone who knows an address can lock it for 15 minutes with wrong passwords. Sessions keep working meanwhile, and a password link or the admin token gets around it.
 
-`cmd/mock-company-login` is a stand-in that believes any email address, for tests and trying the console out.
+Migration `0003` ends the company sign-in of earlier versions: everyone it had let in keeps their role, and needs a password link.
 
 ## Configuration
 
@@ -88,9 +90,7 @@ One file per profile, `resources/config/configuration-<profile>.yaml`, picked by
 |---|---|
 | `DATABASE_URL` | the PostgreSQL DSN (`database.dsn_env`) |
 | `SWITCHYARD_ADMIN_TOKEN` | the admin token, 32+ characters (`admin_api.admin_token_env`) |
-| `SWITCHYARD_LOGIN_ISSUER_URL` | the company login; unset, only the admin token works (`company_login.issuer_url_env`) |
-| `SWITCHYARD_LOGIN_CLIENT_ID`, `SWITCHYARD_LOGIN_CLIENT_SECRET` | this service's registration there |
-| `SWITCHYARD_PUBLIC_URL` | the URL browsers reach the edge at; with `https`, cookies are `Secure` |
+| `SWITCHYARD_PUBLIC_URL` | the URL browsers reach the edge at (`sign_in.public_url_env`); the session cookie needs https unless this is an `http` URL |
 | `SWITCHYARD_SERVICE_TOKEN` | the token the services share, 32+ characters (`internal_api.service_token_env`) |
 
 ## Development
@@ -105,7 +105,7 @@ make cover            # unit, integration and e2e coverage merged; fails under 8
 make docker           # the image, failing over its 30 MB budget
 ```
 
-Layout: `cmd/team-manager` (composition root and the e2e spec), `internal/domain/{tenancy,people}` (teams, keys, their events; people and roles), `internal/app/{teamadmin,keysnapshot,peopleadmin,signin}`, `internal/integrations/companylogin` (OpenID Connect), `internal/infra/{postgres,outboxrelay,rest,metrics}`, `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, migrations, queries, contract copies).
+Layout: `cmd/team-manager` (composition root and the e2e spec), `internal/domain/{tenancy,people}` (teams, keys, their events; people and roles), `internal/app/{teamadmin,keysnapshot,peopleadmin,signin}`, `internal/infra/{postgres,passwords,outboxrelay,rest,metrics}`, `internal/platform` (config, secrets, logging, telemetry, servers), `resources/` (configs, migrations, queries, contract copies).
 
 To run the whole system, use the umbrella repo's Docker Compose stack.
 

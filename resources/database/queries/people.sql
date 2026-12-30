@@ -1,39 +1,56 @@
--- People and their sessions. Lookups use uq_people_email, uq_people_account
--- and the primary keys.
+-- People and their sessions. Lookups use uq_people_email,
+-- uq_people_password_link and the primary keys.
 
 -- name: InsertPerson :exec
 -- Saves a new person.
-INSERT INTO people (id, email, role, added_at) VALUES ($1, $2, $3, $4);
+INSERT INTO people (id, email, role, password_hash, added_at) VALUES ($1, $2, $3, $4, $5);
 
 -- name: UpdatePerson :exec
 -- Saves a changed person (by primary key).
-UPDATE people SET role = $2, account_issuer = $3, account_subject = $4, removed_at = $5 WHERE id = $1;
+UPDATE people
+SET role = $2, removed_at = $3, password_hash = $4, password_link_hash = $5,
+    password_link_expires_at = $6, failed_sign_ins = $7, locked_until = $8
+WHERE id = $1;
 
 -- name: PersonForUpdate :one
 -- Loads a person by primary key and locks the row until the transaction ends.
-SELECT id, email, role, account_issuer, account_subject, added_at, removed_at
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
 FROM people
 WHERE id = $1
 FOR UPDATE;
 
 -- name: People :many
--- Lists everyone who has access, by email.
-SELECT id, email, role, account_issuer, account_subject, added_at, removed_at
+-- Lists everyone who has access or waits for it, by email.
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
 FROM people
 WHERE removed_at IS NULL
 ORDER BY email;
 
--- name: PersonSigningInForUpdate :one
--- Finds who an account belongs to: the person tied to it, else the person
--- with its email. Locks the row until the transaction ends.
-SELECT id, email, role, account_issuer, account_subject, added_at, removed_at
+-- name: PersonByEmailForUpdate :one
+-- Loads who has access, or waits for it, with this email; locks the row.
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
 FROM people
-WHERE removed_at IS NULL
-  AND ((account_issuer = sqlc.arg(issuer)::text AND account_subject = sqlc.arg(subject)::text)
-       OR email = sqlc.arg(email)::text)
-ORDER BY (account_issuer = sqlc.arg(issuer)::text AND account_subject = sqlc.arg(subject)::text) DESC NULLS LAST
-LIMIT 1
+WHERE email = $1 AND removed_at IS NULL
 FOR UPDATE;
+
+-- name: PersonByPasswordLinkForUpdate :one
+-- Loads who a password link was made for; locks the row.
+SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
+       password_link_expires_at, failed_sign_ins, locked_until
+FROM people
+WHERE password_link_hash = $1 AND removed_at IS NULL
+FOR UPDATE;
+
+-- name: PasswordHash :one
+-- The password hash of the person with this email, to check a password.
+SELECT password_hash FROM people WHERE email = $1 AND removed_at IS NULL;
+
+-- name: CountWaiting :one
+-- How many people wait for an admin.
+SELECT count(*) FROM people WHERE role IS NULL AND removed_at IS NULL;
 
 -- name: InsertSession :exec
 -- Saves a new session.
@@ -41,8 +58,8 @@ INSERT INTO sessions (token_hash, person_id, created_at, expires_at) VALUES ($1,
 
 -- name: PersonBySession :one
 -- Loads the person a live session belongs to.
-SELECT people.id, people.email, people.role, people.account_issuer, people.account_subject,
-       people.added_at, people.removed_at
+SELECT people.id, people.email, people.role, people.added_at, people.removed_at, people.password_hash,
+       people.password_link_hash, people.password_link_expires_at, people.failed_sign_ins, people.locked_until
 FROM sessions
 JOIN people ON people.id = sessions.person_id
 WHERE sessions.token_hash = $1

@@ -1,13 +1,12 @@
-// Package signin is the use case of signing in to the console with a
-// company account. The company login says who someone is; a person an admin
-// added gets a session, everyone else is refused.
+// Package signin is the use case of signing up for the console and signing
+// in to it, with an email and a password. Whoever signs up waits until an
+// admin lets them in.
 package signin
 
 import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,27 +16,23 @@ import (
 )
 
 var (
-	// ErrRefused means the company login knows who it is, but they may not
-	// use the console; the error it wraps says why.
+	// ErrRefused means the email or the password is wrong, or the person is
+	// locked out. Callers are not told which: that would say who has an
+	// account.
 	ErrRefused = errors.New("sign-in refused")
-	// ErrNotAdded is the reason for someone no admin has added.
-	ErrNotAdded = errors.New("no admin has added this person")
+	// ErrNobody means nobody has this email address.
+	ErrNobody = errors.New("nobody has this email address")
 	// ErrNoSession means nobody is signed in with the session given.
 	ErrNoSession = errors.New("no such session")
-	// ErrWrongAttempt means the answer belongs to a sign-in this browser did
-	// not start.
-	ErrWrongAttempt = errors.New("this sign-in was not started by this browser")
+	// ErrAlreadyKnown means someone with this email address signed up or was
+	// added before.
+	ErrAlreadyKnown = errors.New("this email address is already known")
+	// ErrTooManyWaiting means no one else can sign up until an admin has
+	// gone through who is waiting.
+	ErrTooManyWaiting = errors.New("too many people are waiting for an admin; ask one to go through them")
+	// ErrNoSuchLink means a password link was used, replaced or never made.
+	ErrNoSuchLink = errors.New("no such password link")
 )
-
-// Attempt is one sign-in under way: secrets the browser keeps while it is
-// at the company login. State ties the answer to the browser that asked,
-// Nonce ties the ID token to this attempt, and Verifier (PKCE) proves that
-// whoever redeems the code also started the sign-in.
-type Attempt struct {
-	State    string
-	Nonce    string
-	Verifier string
-}
 
 // Session is a new session. Token is for the person's browser only.
 type Session struct {
@@ -53,80 +48,132 @@ type SavedSession struct {
 	ExpiresAt time.Time
 }
 
-// CompanyLogin is the company's identity provider.
-type CompanyLogin interface {
-	// SignInURL is where the browser goes to sign in.
-	SignInURL(ctx context.Context, attempt Attempt) (string, error)
-	// Account redeems the code the browser came back with.
-	Account(ctx context.Context, code string, attempt Attempt) (people.SignedInAccount, error)
+// Attempt is one try at signing in, its password already checked.
+type Attempt struct {
+	Email string
+	// CheckedHash is the hash the password was checked against, and
+	// RightPassword whether it matched.
+	CheckedHash   string
+	RightPassword bool
+	// Session starts if the attempt succeeds.
+	Session SavedSession
 }
 
-// Repository stores sessions and finds the people they belong to.
+// Passwords hashes passwords and checks them.
+type Passwords interface {
+	Hash(ctx context.Context, password string) (string, error)
+	// Matches reports whether password is hash's; nothing matches an empty
+	// hash, which takes as long to find out.
+	Matches(ctx context.Context, hash, password string) (bool, error)
+}
+
+// Repository stores people's passwords and sessions.
 type Repository interface {
-	// SignIn finds the person account belongs to (ErrNotAdded if nobody),
-	// has them accept it, and saves them with the session and an audit entry.
-	SignIn(ctx context.Context, account people.SignedInAccount, session SavedSession) (*people.Person, error)
-	// RecordRefusedSignIn audits an account that was refused.
-	RecordRefusedSignIn(ctx context.Context, email, reason string, at time.Time) error
+	// SignUp saves a person who waits for an admin, with an audit entry. It
+	// returns ErrAlreadyKnown or ErrTooManyWaiting if it cannot.
+	SignUp(ctx context.Context, person *people.Person) error
+	// PasswordHash is the hash of the person with this email; empty if there
+	// is no such person, or they have no password.
+	PasswordHash(ctx context.Context, email string) (string, error)
+	// SignIn has the person take the attempt and saves them, with the
+	// session if it succeeds. It returns the rule the attempt broke, or
+	// ErrNobody.
+	SignIn(ctx context.Context, attempt Attempt) error
+	// ChoosePassword loads the person the link was made for (ErrNoSuchLink
+	// if nobody), applies choose, saves them, ends their sessions and audits
+	// it.
+	ChoosePassword(ctx context.Context, linkHash string, at time.Time, choose func(*people.Person) error) error
 	// PersonBySession returns who has the live session, or ErrNoSession.
 	PersonBySession(ctx context.Context, tokenHash string, now time.Time) (*people.Person, error)
 	// EndSession deletes the session, if there is one.
 	EndSession(ctx context.Context, tokenHash string) error
 }
 
-// Service signs people in and out. Create one with NewService.
+// Service signs people up, in and out. Create one with NewService.
 type Service struct {
-	login      CompanyLogin
+	passwords  Passwords
 	repository Repository
 	lifetime   time.Duration
 	now        func() time.Time
+	newID      func() string
 }
 
 // NewService builds the service; a session lasts for lifetime.
 func NewService(
-	login CompanyLogin, repository Repository, lifetime time.Duration, now func() time.Time,
+	passwords Passwords, repository Repository, lifetime time.Duration, now func() time.Time, newID func() string,
 ) *Service {
-	return &Service{login: login, repository: repository, lifetime: lifetime, now: now}
+	return &Service{passwords: passwords, repository: repository, lifetime: lifetime, now: now, newID: newID}
 }
 
-// Begin starts a sign-in: the browser keeps the attempt and goes to the URL.
-func (s *Service) Begin(ctx context.Context) (Attempt, string, error) {
-	// PKCE wants a verifier of 43 characters or more; rand.Text gives 26.
-	attempt := Attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: rand.Text() + rand.Text()}
-	url, err := s.login.SignInURL(ctx, attempt)
-	if err != nil {
-		return Attempt{}, "", fmt.Errorf("begin sign-in: %w", err)
+// SignUp asks for access. Someone already known is not an error, and
+// nothing changes for them: saying so would tell strangers who has an
+// account.
+func (s *Service) SignUp(ctx context.Context, email, password string) error {
+	if err := errors.Join(people.CheckEmail(email), people.CheckPassword(email, password)); err != nil {
+		return fmt.Errorf("sign up: %w", err)
 	}
-	return attempt, url, nil
+	hash, err := s.passwords.Hash(ctx, password)
+	if err != nil {
+		return fmt.Errorf("sign up: %w", err)
+	}
+	person, err := people.SignUp(s.newID(), email, hash, s.now())
+	if err != nil {
+		return fmt.Errorf("sign up: %w", err)
+	}
+	if err := s.repository.SignUp(ctx, person); err != nil && !errors.Is(err, ErrAlreadyKnown) {
+		return fmt.Errorf("sign up: %w", err)
+	}
+	return nil
 }
 
-// Complete finishes a sign-in with what the company login sent the browser
-// back with, and starts a session.
-func (s *Service) Complete(ctx context.Context, attempt Attempt, state, code string) (Session, error) {
-	if attempt.State == "" || subtle.ConstantTimeCompare([]byte(attempt.State), []byte(state)) != 1 {
-		return Session{}, ErrWrongAttempt
-	}
-	account, err := s.login.Account(ctx, code, attempt)
+// SignIn starts a session for the person with this email and password. It
+// returns ErrRefused, or people.ErrWaiting if only an admin's yes is missing.
+func (s *Service) SignIn(ctx context.Context, email, password string) (Session, error) {
+	email = people.NormalizeEmail(email)
+	hash, err := s.repository.PasswordHash(ctx, email)
 	if err != nil {
-		return Session{}, fmt.Errorf("complete sign-in: %w", err)
+		return Session{}, fmt.Errorf("sign in: %w", err)
+	}
+	right, err := s.passwords.Matches(ctx, hash, password)
+	if err != nil {
+		return Session{}, fmt.Errorf("sign in: %w", err)
 	}
 	now := s.now().UTC()
 	session := Session{Token: rand.Text(), ExpiresAt: now.Add(s.lifetime)}
-	_, err = s.repository.SignIn(ctx, account,
-		SavedSession{TokenHash: hashToken(session.Token), CreatedAt: now, ExpiresAt: session.ExpiresAt})
-	if isRefusal(err) {
-		return Session{}, s.refuse(ctx, account, err, now)
-	}
-	if err != nil {
-		return Session{}, fmt.Errorf("complete sign-in: %w", err)
+	err = s.repository.SignIn(ctx, Attempt{
+		Email: email, CheckedHash: hash, RightPassword: right,
+		Session: SavedSession{TokenHash: HashSecret(session.Token), CreatedAt: now, ExpiresAt: session.ExpiresAt},
+	})
+	switch {
+	case errors.Is(err, ErrNobody), errors.Is(err, people.ErrWrongPassword), errors.Is(err, people.ErrLocked):
+		return Session{}, fmt.Errorf("%w: %w", ErrRefused, err)
+	case err != nil:
+		return Session{}, fmt.Errorf("sign in: %w", err)
 	}
 	return session, nil
 }
 
-// isRefusal reports whether err is about the person, not a failure.
-func isRefusal(err error) bool {
-	return errors.Is(err, ErrNotAdded) || errors.Is(err, people.ErrEmailUnverified) ||
-		errors.Is(err, people.ErrOtherAccount)
+// ChoosePassword sets the password of whoever the link was made for, and
+// signs them out everywhere.
+func (s *Service) ChoosePassword(ctx context.Context, linkSecret, password string) error {
+	if err := people.CheckPassword("", password); err != nil {
+		return fmt.Errorf("choose password: %w", err)
+	}
+	hash, err := s.passwords.Hash(ctx, password)
+	if err != nil {
+		return fmt.Errorf("choose password: %w", err)
+	}
+	now := s.now()
+	err = s.repository.ChoosePassword(ctx, HashSecret(linkSecret), now, func(person *people.Person) error {
+		if err := people.CheckPassword(person.Email(), password); err != nil {
+			return err //nolint:wrapcheck // wrapped below
+		}
+		return person.ChoosePassword(hash, now)
+	})
+	if err != nil {
+		return fmt.Errorf("choose password: %w", err)
+	}
+	return nil
 }
 
 // Person returns who is signed in with a session, or ErrNoSession.
@@ -134,7 +181,7 @@ func (s *Service) Person(ctx context.Context, token string) (*people.Person, err
 	if token == "" {
 		return nil, ErrNoSession
 	}
-	person, err := s.repository.PersonBySession(ctx, hashToken(token), s.now())
+	person, err := s.repository.PersonBySession(ctx, HashSecret(token), s.now())
 	if err != nil {
 		return nil, fmt.Errorf("check session: %w", err)
 	}
@@ -143,27 +190,15 @@ func (s *Service) Person(ctx context.Context, token string) (*people.Person, err
 
 // End signs a session out; one that is already over is fine.
 func (s *Service) End(ctx context.Context, token string) error {
-	if err := s.repository.EndSession(ctx, hashToken(token)); err != nil {
+	if err := s.repository.EndSession(ctx, HashSecret(token)); err != nil {
 		return fmt.Errorf("end session: %w", err)
 	}
 	return nil
 }
 
-// refuse audits who was refused and why.
-func (s *Service) refuse(ctx context.Context, account people.SignedInAccount, reason error, now time.Time) error {
-	who := people.NormalizeEmail(account.Email)
-	if who == "" {
-		who = "company account " + account.Subject
-	}
-	if err := s.repository.RecordRefusedSignIn(ctx, who, reason.Error(), now); err != nil {
-		return fmt.Errorf("audit refused sign-in: %w", err)
-	}
-	return fmt.Errorf("%w: %w", ErrRefused, reason)
-}
-
-// hashToken is the form a session is stored in. The token is 130 random
-// bits, so a plain hash cannot be guessed back.
-func hashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
+// HashSecret is the form a session or a password link is stored in. Both
+// are 130 random bits, so a plain hash cannot be guessed back.
+func HashSecret(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
 }

@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,10 +17,16 @@ import (
 
 // Audit actions about people that the use cases do not name themselves.
 const (
-	personAddedAction   = "person.added"
-	signedInAction      = "person.signed_in"
-	signInRefusedAction = "person.sign_in_refused"
+	personAddedAction    = "person.added"
+	signedUpAction       = "person.signed_up"
+	signedInAction       = "person.signed_in"
+	signInRefusedAction  = "person.sign_in_refused"
+	passwordChosenAction = "person.password_chosen"
 )
+
+// maxWaiting is how many people may wait for an admin at once, so strangers
+// cannot fill the table.
+const maxWaiting = 100
 
 var (
 	_ peopleadmin.Repository = (*Repository)(nil)
@@ -29,18 +36,45 @@ var (
 // AddPerson saves a new person; a used email is ErrEmailTaken.
 func (r *Repository) AddPerson(ctx context.Context, person *people.Person, actor string) error {
 	return r.inTx(ctx, func(query *queries.Queries) error {
-		state := person.State()
-		err := query.InsertPerson(ctx, queries.InsertPersonParams{
-			ID: state.ID, Email: state.Email, Role: string(state.Role), AddedAt: state.AddedAt,
-		})
-		if isCode(err, uniqueViolation) {
-			return peopleadmin.ErrEmailTaken
+		if err := insertPerson(ctx, query, person, peopleadmin.ErrEmailTaken); err != nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("insert person %s: %w", state.ID, err)
-		}
-		return auditPerson(ctx, query, person, actor, personAddedAction, state.AddedAt)
+		return auditPerson(ctx, query, person, actor, personAddedAction, person.State().AddedAt)
 	})
+}
+
+// SignUp saves a person who waits for an admin; a used email is
+// ErrAlreadyKnown.
+func (r *Repository) SignUp(ctx context.Context, person *people.Person) error {
+	return r.inTx(ctx, func(query *queries.Queries) error {
+		if err := insertPerson(ctx, query, person, signin.ErrAlreadyKnown); err != nil {
+			return err
+		}
+		waiting, err := query.CountWaiting(ctx)
+		if err != nil {
+			return fmt.Errorf("count who is waiting: %w", err)
+		}
+		if waiting > maxWaiting {
+			return signin.ErrTooManyWaiting
+		}
+		return auditPerson(ctx, query, person, person.Email(), signedUpAction, person.State().AddedAt)
+	})
+}
+
+// insertPerson saves a new person; a used email is taken.
+func insertPerson(ctx context.Context, query *queries.Queries, person *people.Person, taken error) error {
+	state := person.State()
+	err := query.InsertPerson(ctx, queries.InsertPersonParams{
+		ID: state.ID, Email: state.Email, Role: nullText(string(state.Role)),
+		PasswordHash: nullText(state.PasswordHash), AddedAt: state.AddedAt,
+	})
+	if isCode(err, uniqueViolation) {
+		return taken
+	}
+	if err != nil {
+		return fmt.Errorf("insert person %s: %w", state.ID, err)
+	}
+	return nil
 }
 
 // UpdatePerson locks the person, applies change, saves and audits it. The
@@ -74,7 +108,7 @@ func (r *Repository) UpdatePerson(
 	return person, nil
 }
 
-// People lists everyone who has access, by email.
+// People lists everyone who has access or waits for it, by email.
 func (r *Repository) People(ctx context.Context) ([]*people.Person, error) {
 	rows, err := queries.New(r.pool).People(ctx)
 	if err != nil {
@@ -87,52 +121,82 @@ func (r *Repository) People(ctx context.Context) ([]*people.Person, error) {
 	return found, nil
 }
 
-// SignIn finds and locks the person account belongs to, has them accept it,
-// and saves them with their new session. Sessions that have run out are
-// cleared on the way.
-func (r *Repository) SignIn(
-	ctx context.Context, account people.SignedInAccount, session signin.SavedSession,
-) (*people.Person, error) {
-	var person *people.Person
+// PasswordHash is the hash of the person with this email; empty if there is
+// no such person, or they have no password.
+func (r *Repository) PasswordHash(ctx context.Context, email string) (string, error) {
+	hash, err := queries.New(r.pool).PasswordHash(ctx, email)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("load password hash: %w", err)
+	}
+	return textOrEmpty(hash), nil
+}
+
+// SignIn locks the person, has them take the attempt and saves them, with
+// their new session if it succeeds. An attempt while they are locked out is
+// not audited: there may be many.
+func (r *Repository) SignIn(ctx context.Context, attempt signin.Attempt) error {
+	var refusal error
 	err := r.inTx(ctx, func(query *queries.Queries) error {
-		row, err := query.PersonSigningInForUpdate(ctx, queries.PersonSigningInForUpdateParams{
-			Issuer: account.Issuer, Subject: account.Subject, Email: people.NormalizeEmail(account.Email),
-		})
+		row, err := query.PersonByEmailForUpdate(ctx, attempt.Email)
 		if err != nil {
-			return notFound(err, signin.ErrNotAdded, "find who is signing in")
+			return notFound(err, signin.ErrNobody, "find who is signing in")
 		}
-		person = toPerson(row)
-		if err := person.SignIn(account); err != nil {
+		person, session := toPerson(row), attempt.Session
+		// A password changed since it was checked was checked in vain.
+		right := attempt.RightPassword && attempt.CheckedHash == person.State().PasswordHash
+		if refusal = person.SignIn(right, session.CreatedAt); errors.Is(refusal, people.ErrLocked) {
+			return nil
+		}
+		if err := savePerson(ctx, query, person); err != nil {
+			return err
+		}
+		if refusal != nil {
+			return audit(ctx, query, person, person.Email(), signInRefusedAction, refusal.Error(), session.CreatedAt)
+		}
+		if err := startSession(ctx, query, person.ID(), session); err != nil {
+			return err
+		}
+		return auditPerson(ctx, query, person, person.Email(), signedInAction, session.CreatedAt)
+	})
+	return cmp.Or(err, refusal)
+}
+
+// startSession saves a session. Those that have run out are cleared on the
+// way.
+func startSession(ctx context.Context, query *queries.Queries, personID string, session signin.SavedSession) error {
+	if err := query.DeleteExpiredSessions(ctx, session.CreatedAt); err != nil {
+		return fmt.Errorf("clear expired sessions: %w", err)
+	}
+	if err := query.InsertSession(ctx, queries.InsertSessionParams{
+		TokenHash: session.TokenHash, PersonID: personID, CreatedAt: session.CreatedAt, ExpiresAt: session.ExpiresAt,
+	}); err != nil {
+		return fmt.Errorf("insert session: %w", err)
+	}
+	return nil
+}
+
+// ChoosePassword locks the person the link was made for, applies choose,
+// saves and audits it, and ends their sessions.
+func (r *Repository) ChoosePassword(
+	ctx context.Context, linkHash string, when time.Time, choose func(*people.Person) error,
+) error {
+	return r.inTx(ctx, func(query *queries.Queries) error {
+		row, err := query.PersonByPasswordLinkForUpdate(ctx, &linkHash)
+		if err != nil {
+			return notFound(err, signin.ErrNoSuchLink, "find whose password link it is")
+		}
+		person := toPerson(row)
+		if err := choose(person); err != nil {
 			return err
 		}
 		if err := savePerson(ctx, query, person); err != nil {
 			return err
 		}
-		if err := query.DeleteExpiredSessions(ctx, session.CreatedAt); err != nil {
-			return fmt.Errorf("clear expired sessions: %w", err)
+		if err := query.DeleteSessionsOfPerson(ctx, person.ID()); err != nil {
+			return fmt.Errorf("end sessions of person %s: %w", person.ID(), err)
 		}
-		if err := query.InsertSession(ctx, queries.InsertSessionParams{
-			TokenHash: session.TokenHash, PersonID: person.ID(),
-			CreatedAt: session.CreatedAt, ExpiresAt: session.ExpiresAt,
-		}); err != nil {
-			return fmt.Errorf("insert session: %w", err)
-		}
-		return auditPerson(ctx, query, person, person.Email(), signedInAction, session.CreatedAt)
+		return auditPerson(ctx, query, person, person.Email(), passwordChosenAction, when)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return person, nil
-}
-
-// RecordRefusedSignIn audits an account that may not use the console.
-func (r *Repository) RecordRefusedSignIn(ctx context.Context, email, reason string, when time.Time) error {
-	if err := queries.New(r.pool).InsertAuditEvent(ctx, queries.InsertAuditEventParams{
-		Actor: email, Action: signInRefusedAction, Detail: &reason, OccurredAt: when,
-	}); err != nil {
-		return fmt.Errorf("audit refused sign-in: %w", err)
-	}
-	return nil
 }
 
 // PersonBySession returns who has the live session, or ErrNoSession.
@@ -158,8 +222,11 @@ func (r *Repository) EndSession(ctx context.Context, tokenHash string) error {
 func savePerson(ctx context.Context, query *queries.Queries, person *people.Person) error {
 	state := person.State()
 	if err := query.UpdatePerson(ctx, queries.UpdatePersonParams{
-		ID: state.ID, Role: string(state.Role), RemovedAt: nullTime(state.RemovedAt),
-		AccountIssuer: nullText(state.Account.Issuer), AccountSubject: nullText(state.Account.Subject),
+		ID: state.ID, Role: nullText(string(state.Role)), RemovedAt: nullTime(state.RemovedAt),
+		PasswordHash:     nullText(state.PasswordHash),
+		PasswordLinkHash: nullText(state.PasswordLink.Hash), PasswordLinkExpiresAt: nullTime(state.PasswordLink.ExpiresAt),
+		FailedSignIns: int32(state.FailedSignIns), //nolint:gosec // people caps it at 10
+		LockedUntil:   nullTime(state.LockedUntil),
 	}); err != nil {
 		return fmt.Errorf("update person %s: %w", state.ID, err)
 	}
@@ -170,9 +237,16 @@ func savePerson(ctx context.Context, query *queries.Queries, person *people.Pers
 func auditPerson(
 	ctx context.Context, query *queries.Queries, person *people.Person, actor, action string, when time.Time,
 ) error {
-	id, role := person.ID(), string(person.Role())
+	return audit(ctx, query, person, actor, action, string(person.Role()), when)
+}
+
+// audit records an action on person with a detail; empty means none.
+func audit(
+	ctx context.Context, query *queries.Queries, person *people.Person, actor, action, detail string, when time.Time,
+) error {
+	id := person.ID()
 	if err := query.InsertAuditEvent(ctx, queries.InsertAuditEventParams{
-		Actor: actor, Action: action, SubjectID: &id, Detail: &role, OccurredAt: when,
+		Actor: actor, Action: action, SubjectID: &id, Detail: nullText(detail), OccurredAt: when,
 	}); err != nil {
 		return fmt.Errorf("audit %s: %w", action, err)
 	}
@@ -181,8 +255,12 @@ func auditPerson(
 
 func toPerson(row queries.Person) *people.Person {
 	return people.Rehydrate(people.State{
-		ID: row.ID, Email: row.Email, Role: people.Role(row.Role),
-		Account: people.CompanyAccount{Issuer: textOrEmpty(row.AccountIssuer), Subject: textOrEmpty(row.AccountSubject)},
+		ID: row.ID, Email: row.Email, Role: people.Role(textOrEmpty(row.Role)),
+		PasswordHash: textOrEmpty(row.PasswordHash),
+		PasswordLink: people.PasswordLink{
+			Hash: textOrEmpty(row.PasswordLinkHash), ExpiresAt: timeOrZero(row.PasswordLinkExpiresAt),
+		},
+		FailedSignIns: int(row.FailedSignIns), LockedUntil: timeOrZero(row.LockedUntil),
 		AddedAt: row.AddedAt.UTC(), RemovedAt: timeOrZero(row.RemovedAt),
 	})
 }
