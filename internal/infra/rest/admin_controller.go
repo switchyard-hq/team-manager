@@ -14,13 +14,8 @@ import (
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
 )
 
-const (
-	// maxAdminBodyBytes caps an admin request body.
-	maxAdminBodyBytes = 64 << 10
-	// adminActor names who made a change in the audit log: the holder of
-	// the one admin token.
-	adminActor = "admin"
-)
+// maxAdminBodyBytes caps an admin request body.
+const maxAdminBodyBytes = 64 << 10
 
 // errLimitsTogether: an update gave rps or burst without the other.
 var errLimitsTogether = errors.New("rps and burst must be given together")
@@ -61,7 +56,7 @@ func NewAdminController(
 //	@Produce	json
 //	@Security	AdminToken
 //	@Success	200	{object}	teamList
-//	@Failure	401	{object}	errorBody	"missing or wrong admin token"
+//	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
 //	@Router		/admin/v1/teams [get]
 func (c *AdminController) listTeams(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +82,8 @@ func (c *AdminController) listTeams(w http.ResponseWriter, r *http.Request) {
 //	@Param		request	body		createTeamRequest	true	"the team"
 //	@Success	201		{object}	teamResponse
 //	@Failure	400		{object}	errorBody	"invalid team"
-//	@Failure	401		{object}	errorBody	"missing or wrong admin token"
+//	@Failure	401		{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure	403		{object}	errorBody	"only an admin may do this"
 //	@Failure	409		{object}	errorBody	"slug already taken"
 //	@Failure	429		{object}	errorBody	"too many failed logins from this IP"
 //	@Router		/admin/v1/teams [post]
@@ -96,7 +92,7 @@ func (c *AdminController) createTeam(w http.ResponseWriter, r *http.Request) {
 	if !decodeAdminBody(w, r, &body) {
 		return
 	}
-	team, err := c.service.CreateTeam(r.Context(), adminActor, teamadmin.NewTeam{
+	team, err := c.service.CreateTeam(r.Context(), callerOf(r.Context()).name(), teamadmin.NewTeam{
 		Slug: body.Slug, Name: body.Name,
 		Limits: tenancy.Limits{RPS: body.RPS, Burst: body.Burst}, BudgetMicros: body.BudgetMicros,
 	})
@@ -115,7 +111,7 @@ func (c *AdminController) createTeam(w http.ResponseWriter, r *http.Request) {
 //	@Security	AdminToken
 //	@Param		id	path		string	true	"team ID"
 //	@Success	200	{object}	teamResponse
-//	@Failure	401	{object}	errorBody	"missing or wrong admin token"
+//	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
 //	@Failure	404	{object}	errorBody	"no such team"
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
 //	@Router		/admin/v1/teams/{id} [get]
@@ -144,7 +140,8 @@ func (c *AdminController) getTeam(w http.ResponseWriter, r *http.Request) {
 //	@Param			request	body		updateTeamRequest	true	"the changes"
 //	@Success		200		{object}	teamResponse
 //	@Failure		400		{object}	errorBody	"invalid change"
-//	@Failure		401		{object}	errorBody	"missing or wrong admin token"
+//	@Failure		401		{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure		403		{object}	errorBody	"only an admin may do this"
 //	@Failure		404		{object}	errorBody	"no such team"
 //	@Failure		409		{object}	errorBody	"team is archived"
 //	@Failure		429		{object}	errorBody	"too many failed logins from this IP"
@@ -163,7 +160,7 @@ func (c *AdminController) updateTeam(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
 		return
 	}
-	team, err := c.service.UpdateTeam(r.Context(), adminActor, id, changes)
+	team, err := c.service.UpdateTeam(r.Context(), callerOf(r.Context()).name(), id, changes)
 	if err != nil {
 		c.writeError(w, r, err)
 		return
@@ -179,7 +176,8 @@ func (c *AdminController) updateTeam(w http.ResponseWriter, r *http.Request) {
 //	@Security	AdminToken
 //	@Param		id	path		string	true	"team ID"
 //	@Success	200	{object}	teamResponse
-//	@Failure	401	{object}	errorBody	"missing or wrong admin token"
+//	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure	403	{object}	errorBody	"only an admin may do this"
 //	@Failure	404	{object}	errorBody	"no such team"
 //	@Failure	409	{object}	errorBody	"team is already archived"
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
@@ -189,7 +187,7 @@ func (c *AdminController) archiveTeam(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	team, err := c.service.ArchiveTeam(r.Context(), adminActor, id)
+	team, err := c.service.ArchiveTeam(r.Context(), callerOf(r.Context()).name(), id)
 	if err != nil {
 		c.writeError(w, r, err)
 		return
@@ -205,7 +203,7 @@ func (c *AdminController) archiveTeam(w http.ResponseWriter, r *http.Request) {
 //	@Security	AdminToken
 //	@Param		id	path		string	true	"team ID"
 //	@Success	200	{object}	keyList
-//	@Failure	401	{object}	errorBody	"missing or wrong admin token"
+//	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
 //	@Failure	404	{object}	errorBody	"no such team"
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
 //	@Router		/admin/v1/teams/{id}/keys [get]
@@ -239,7 +237,8 @@ func (c *AdminController) listKeys(w http.ResponseWriter, r *http.Request) {
 //	@Param			request	body		issueKeyRequest	true	"the key"
 //	@Success		201		{object}	issuedKeyResponse
 //	@Failure		400		{object}	errorBody	"invalid key"
-//	@Failure		401		{object}	errorBody	"missing or wrong admin token"
+//	@Failure		401		{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure		403		{object}	errorBody	"only an admin may do this"
 //	@Failure		404		{object}	errorBody	"no such team"
 //	@Failure		409		{object}	errorBody	"team is archived"
 //	@Failure		429		{object}	errorBody	"too many failed logins from this IP"
@@ -257,7 +256,7 @@ func (c *AdminController) issueKey(w http.ResponseWriter, r *http.Request) {
 	if body.ExpiresAt != nil {
 		expiresAt = *body.ExpiresAt
 	}
-	issued, err := c.service.IssueKey(r.Context(), adminActor, id, body.Name, expiresAt)
+	issued, err := c.service.IssueKey(r.Context(), callerOf(r.Context()).name(), id, body.Name, expiresAt)
 	if err != nil {
 		c.writeError(w, r, err)
 		return
@@ -275,7 +274,8 @@ func (c *AdminController) issueKey(w http.ResponseWriter, r *http.Request) {
 //	@Security	AdminToken
 //	@Param		id	path		string	true	"key ID"
 //	@Success	200	{object}	keyResponse
-//	@Failure	401	{object}	errorBody	"missing or wrong admin token"
+//	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure	403	{object}	errorBody	"only an admin may do this"
 //	@Failure	404	{object}	errorBody	"no such key"
 //	@Failure	409	{object}	errorBody	"key is already revoked"
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
@@ -285,7 +285,7 @@ func (c *AdminController) revokeKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	key, err := c.service.RevokeKey(r.Context(), adminActor, id)
+	key, err := c.service.RevokeKey(r.Context(), callerOf(r.Context()).name(), id)
 	if err != nil {
 		c.writeError(w, r, err)
 		return

@@ -11,6 +11,7 @@ const (
 	codeInvalidRequest      = "invalid_request"
 	codeInternal            = "internal_error"
 	codeUnauthorized        = "unauthorized"
+	codeForbidden           = "forbidden"
 	codeTooManyAttempts     = "too_many_attempts"
 	codeInvalidServiceToken = "invalid_service_token"
 	codeNotFound            = "not_found"
@@ -32,7 +33,7 @@ type errorBody struct {
 type wireError struct {
 	Message string `json:"message"`
 	Type    string `enums:"invalid_request_error,server_error" json:"type"`
-	// invalid_request, unauthorized, too_many_attempts, invalid_service_token, not_found, conflict
+	// invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict
 	// or internal_error.
 	Code string `json:"code"`
 } //	@name	Error

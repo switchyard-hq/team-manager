@@ -16,6 +16,14 @@ server:
   drain_timeout: 1s
 admin_api:
   admin_token_env: SWITCHYARD_ADMIN_TOKEN
+company_login:
+  # Which provider people sign in with is set per deployment, in these env
+  # vars; with no issuer URL, only the admin token works.
+  issuer_url_env: SWITCHYARD_LOGIN_ISSUER_URL
+  client_id_env: SWITCHYARD_LOGIN_CLIENT_ID
+  client_secret_env: SWITCHYARD_LOGIN_CLIENT_SECRET
+  public_url_env: SWITCHYARD_PUBLIC_URL
+  session_lifetime: 12h
 internal_api:
   service_token_env: SWITCHYARD_SERVICE_TOKEN
 database:

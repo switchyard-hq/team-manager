@@ -1,6 +1,6 @@
 // Command team-manager runs Switchyard's team manager: operators create
 // teams, set their limits and budgets, and issue and revoke their API keys
-// through the admin API. Every change is written with its domain events to
+// through the admin API, signed in with their company account. Every change is written with its domain events to
 // an outbox in PostgreSQL and relayed to Kafka; the gateways load the
 // active keys from the internal key-snapshot API.
 //
@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -30,11 +31,14 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/switchyard-hq/team-manager/internal/app/keysnapshot"
+	"github.com/switchyard-hq/team-manager/internal/app/peopleadmin"
+	"github.com/switchyard-hq/team-manager/internal/app/signin"
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/infra/metrics"
 	"github.com/switchyard-hq/team-manager/internal/infra/outboxrelay"
 	"github.com/switchyard-hq/team-manager/internal/infra/postgres"
 	"github.com/switchyard-hq/team-manager/internal/infra/rest"
+	"github.com/switchyard-hq/team-manager/internal/integrations/companylogin"
 	"github.com/switchyard-hq/team-manager/internal/platform"
 	"github.com/switchyard-hq/team-manager/resources/database"
 )
@@ -198,10 +202,15 @@ type services struct {
 	keySnapshots *keysnapshot.Reader
 	// outboxRelay publishes the outbox's events to Kafka.
 	outboxRelay *outboxrelay.Relay
-	adminAuth   *rest.AdminAuth
-	serviceAuth *rest.ServiceAuth
-	tracing     rest.Tracing
-	logger      *slog.Logger
+	// peopleAdmin says who may use the console.
+	peopleAdmin *peopleadmin.Service
+	// signIn signs them in with their company account.
+	signIn        *signin.Service
+	signInOptions rest.SignInOptions
+	adminAuth     *rest.AdminAuth
+	serviceAuth   *rest.ServiceAuth
+	tracing       rest.Tracing
+	logger        *slog.Logger
 }
 
 // newServices builds the services, injecting the resources each one needs.
@@ -214,7 +223,12 @@ func newServices(
 	if err != nil {
 		return services{}, fmt.Errorf("admin_api: %w", err)
 	}
-	adminAuth, err := rest.NewAdminAuth(adminToken, settings.AdminAPI.MaxFailures,
+	login, companyLoginOn, err := settings.CompanyLogin.settings(getenv)
+	if err != nil {
+		return services{}, fmt.Errorf("company_login: %w", err)
+	}
+	signIn := signin.NewService(companylogin.New(login), repository, settings.CompanyLogin.SessionLifetime, time.Now)
+	adminAuth, err := rest.NewAdminAuth(adminToken, signIn, settings.AdminAPI.MaxFailures,
 		tenancyMetrics.Auditor(repository), time.Now, logger)
 	if err != nil {
 		return services{}, fmt.Errorf("admin_api: %w", err)
@@ -233,6 +247,11 @@ func newServices(
 		outboxRelay: outboxrelay.New(postgres.NewOutbox(outside.databasePool, time.Now),
 			tenancyMetrics.Producer(outside.eventProducer),
 			outboxrelay.Options{Interval: settings.Outbox.Interval, BatchSize: settings.Outbox.BatchSize}, logger),
+		peopleAdmin: peopleadmin.NewService(repository, time.Now, newID),
+		signIn:      signIn,
+		signInOptions: rest.SignInOptions{
+			CompanyLogin: companyLoginOn, SecureCookies: strings.HasPrefix(login.RedirectURL, "https://"),
+		},
 		adminAuth:   adminAuth,
 		serviceAuth: serviceAuth,
 		tracing:     tracing,
@@ -246,6 +265,8 @@ func (s services) controllers(health *platform.Health) rest.Controllers {
 		Health:      rest.NewHealthController(health),
 		Docs:        rest.NewDocsController(),
 		Admin:       rest.NewAdminController(s.teamAdmin, s.adminAuth, time.Now, s.logger),
+		People:      rest.NewPeopleController(s.peopleAdmin, s.adminAuth, s.logger),
+		SignIn:      rest.NewSignInController(s.signIn, s.signInOptions, s.adminAuth, s.serviceAuth, s.logger),
 		KeySnapshot: rest.NewKeySnapshotController(s.keySnapshots, s.serviceAuth, s.logger),
 		Tracing:     s.tracing,
 	}
@@ -265,7 +286,7 @@ func (s services) startBackground(ctx context.Context) (stop func()) {
 	}
 }
 
-// newID makes a time-ordered unique ID (UUIDv7) for a new team or key.
+// newID makes a time-ordered unique ID (UUIDv7) for a new team, key or person.
 func newID() string {
 	return uuid.Must(uuid.NewV7()).String()
 }

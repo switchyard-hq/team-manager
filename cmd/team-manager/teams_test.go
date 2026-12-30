@@ -68,11 +68,17 @@ func auditTrail(t *testing.T, pool *pgxpool.Pool, teamID string) []string {
 	return actions
 }
 
+// uniqueSlug returns a slug no other scenario uses.
+func uniqueSlug(t *testing.T) string {
+	t.Helper()
+	return "e2e-" + uuid.NewString()[:8]
+}
+
 // createTeam creates a team with a unique slug and returns its ID.
 func createTeam(t *testing.T, name, limits string) string {
 	t.Helper()
 	created := admin(t, http.MethodPost, "/admin/v1/teams",
-		`{"slug":"e2e-`+uuid.NewString()[:8]+`","name":"`+name+`",`+limits+`}`)
+		`{"slug":"`+uniqueSlug(t)+`","name":"`+name+`",`+limits+`}`)
 	require.Equal(t, http.StatusCreated, created.code, created.body)
 	return created.decoded(t)["id"].(string)
 }

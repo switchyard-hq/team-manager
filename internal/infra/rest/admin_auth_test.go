@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/switchyard-hq/team-manager/internal/app/signin"
 	"github.com/switchyard-hq/team-manager/internal/platform"
 )
 
@@ -55,7 +56,8 @@ func (c *testClock) advance(d time.Duration) {
 func newTestAuth(t *testing.T, audit authAuditor, clock *testClock, logs *bytes.Buffer) *AdminAuth {
 	t.Helper()
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
-	auth, err := NewAdminAuth(platform.Secret(testAdminToken), 0, audit, clock.Now, logger)
+	sessions := &fakeSignIn{err: signin.ErrNoSession}
+	auth, err := NewAdminAuth(platform.Secret(testAdminToken), sessions, 0, audit, clock.Now, logger)
 	require.NoError(t, err)
 	return auth
 }
@@ -75,7 +77,7 @@ func callGuarded(t *testing.T, auth *AdminAuth, header string) *httptest.Respons
 
 func TestNewAdminAuth_WeakTokenRejected(t *testing.T) {
 	t.Parallel()
-	_, err := NewAdminAuth(platform.Secret("short"), 0, &fakeAuditor{}, time.Now, slog.Default())
+	_, err := NewAdminAuth(platform.Secret("short"), nil, 0, &fakeAuditor{}, time.Now, slog.Default())
 	require.ErrorIs(t, err, ErrWeakAdminToken)
 }
 
@@ -91,7 +93,8 @@ func TestAdminAuth_RequiresTheToken(t *testing.T) {
 		assert.Contains(t, recorder.Header().Get("WWW-Authenticate"), "Bearer")
 		assert.Contains(t, recorder.Body.String(), `"code":"unauthorized"`)
 	}
-	assert.Equal(t, []string{"203.0.113.7", "203.0.113.7", "203.0.113.7", "203.0.113.7"}, audit.ips)
+	assert.Equal(t, []string{"203.0.113.7", "203.0.113.7", "203.0.113.7"}, audit.ips,
+		"a request with no token at all guesses nothing")
 }
 
 func TestAdminAuth_LocksOutAfterFiveFailures(t *testing.T) {

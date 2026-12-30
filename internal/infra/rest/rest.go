@@ -7,7 +7,7 @@
 //	@securityDefinitions.apikey	AdminToken
 //	@in							header
 //	@name						Authorization
-//	@description				"Bearer " followed by the admin token.
+//	@description				"Bearer " and the admin token. The console sends its session cookie instead.
 
 //	@securityDefinitions.apikey	ServiceToken
 //	@in							header
@@ -39,6 +39,8 @@ type Controllers struct {
 	Metrics     *MetricsController
 	Admin       *AdminController
 	KeySnapshot *KeySnapshotController
+	People      *PeopleController
+	SignIn      *SignInController
 	// Requests is told about every request; nil observes nothing.
 	Requests RequestObserver
 	// Tracing traces every request; the zero value traces nothing.
@@ -90,6 +92,28 @@ func routes(c Controllers) []route { //nolint:varnamelen // c is read once per l
 			route{Method: http.MethodGet, Path: "/admin/v1/teams/{id}/keys", Handler: guard(c.Admin.listKeys)},
 			route{Method: http.MethodPost, Path: "/admin/v1/teams/{id}/keys", Handler: guard(c.Admin.issueKey)},
 			route{Method: http.MethodPost, Path: "/admin/v1/keys/{id}/revoke", Handler: guard(c.Admin.revokeKey)},
+		)
+	}
+	if c.People != nil {
+		guard := c.People.auth.guard
+		table = append(table,
+			route{Method: http.MethodGet, Path: "/admin/v1/people", Handler: guard(c.People.listPeople)},
+			route{Method: http.MethodPost, Path: "/admin/v1/people", Handler: guard(c.People.addPerson)},
+			route{Method: http.MethodPatch, Path: "/admin/v1/people/{id}", Handler: guard(c.People.changeRole)},
+			route{Method: http.MethodPost, Path: "/admin/v1/people/{id}/remove", Handler: guard(c.People.removePerson)},
+		)
+	}
+	if c.SignIn != nil {
+		table = append(table,
+			route{Method: http.MethodGet, Path: "/admin/v1/me", Handler: c.SignIn.adminAuth.guard(c.SignIn.me)},
+			route{Method: http.MethodGet, Path: "/admin/v1/sign-in", Handler: c.SignIn.signIn},
+			route{Method: http.MethodGet, Path: "/admin/v1/sign-in/options", Handler: c.SignIn.options},
+			route{Method: http.MethodGet, Path: SignInCallbackPath, Handler: c.SignIn.callback},
+			route{Method: http.MethodPost, Path: "/admin/v1/sign-out", Handler: c.SignIn.signOut},
+			route{
+				Method: http.MethodPost, Path: "/internal/v1/session-check",
+				Handler: c.SignIn.serviceAuth.guard(c.SignIn.checkSession),
+			},
 		)
 	}
 	if c.KeySnapshot != nil {

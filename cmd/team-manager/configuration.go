@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 
+	"github.com/switchyard-hq/team-manager/internal/infra/rest"
+	"github.com/switchyard-hq/team-manager/internal/integrations/companylogin"
 	"github.com/switchyard-hq/team-manager/internal/platform"
 )
 
@@ -37,6 +40,8 @@ const (
 	defaultTopicPartitions = 3
 	// defaultTopicReplicas suits one broker.
 	defaultTopicReplicas = 1
+	// defaultSessionLifetime is how long a person stays signed in: a workday.
+	defaultSessionLifetime = 12 * time.Hour
 )
 
 var (
@@ -55,16 +60,17 @@ var (
 // configuration is configuration-<profile>.yaml: every setting of
 // team-manager, one block per concern. Field names mirror the YAML keys.
 type configuration struct {
-	source      string                   // the file loaded, logged at startup; not read from YAML
-	Service     serviceConfiguration     `yaml:"service"`
-	Log         logConfiguration         `yaml:"log"`
-	Telemetry   telemetryConfiguration   `yaml:"telemetry"`
-	Server      serverConfiguration      `yaml:"server"`
-	AdminAPI    adminAPIConfiguration    `yaml:"admin_api"`
-	InternalAPI internalAPIConfiguration `yaml:"internal_api"`
-	Database    databaseConfiguration    `yaml:"database"`
-	Kafka       kafkaConfiguration       `yaml:"kafka"`
-	Outbox      outboxConfiguration      `yaml:"outbox"`
+	source       string                    // the file loaded, logged at startup; not read from YAML
+	Service      serviceConfiguration      `yaml:"service"`
+	Log          logConfiguration          `yaml:"log"`
+	Telemetry    telemetryConfiguration    `yaml:"telemetry"`
+	Server       serverConfiguration       `yaml:"server"`
+	AdminAPI     adminAPIConfiguration     `yaml:"admin_api"`
+	CompanyLogin companyLoginConfiguration `yaml:"company_login"`
+	InternalAPI  internalAPIConfiguration  `yaml:"internal_api"`
+	Database     databaseConfiguration     `yaml:"database"`
+	Kafka        kafkaConfiguration        `yaml:"kafka"`
+	Outbox       outboxConfiguration       `yaml:"outbox"`
 }
 
 // serviceConfiguration names the service in logs, metrics and traces.
@@ -106,6 +112,25 @@ type adminAPIConfiguration struct {
 	// MaxFailures is the bad admin tokens a client IP may send per minute
 	// before it is locked out; zero uses 5.
 	MaxFailures int `yaml:"max_failures"`
+}
+
+// companyLoginConfiguration is the company's OpenID Connect provider, where
+// people sign in to the console. Which provider that is belongs to a
+// deployment, not to a profile, so env vars say it; with no issuer URL,
+// company sign-in is off and only the admin token works.
+type companyLoginConfiguration struct {
+	// IssuerURLEnv names the env var holding the provider's issuer URL, e.g.
+	// https://accounts.google.com.
+	IssuerURLEnv string `yaml:"issuer_url_env"`
+	// ClientIDEnv and ClientSecretEnv name the env vars holding this
+	// service's registration at the provider.
+	ClientIDEnv     string `yaml:"client_id_env"`
+	ClientSecretEnv string `yaml:"client_secret_env"`
+	// PublicURLEnv names the env var holding the URL browsers reach the
+	// edge at, e.g. https://switchyard.example.com.
+	PublicURLEnv string `yaml:"public_url_env"`
+	// SessionLifetime is how long a person stays signed in; zero uses 12h.
+	SessionLifetime time.Duration `yaml:"session_lifetime"`
 }
 
 // internalAPIConfiguration guards the API other Switchyard services call.
@@ -189,6 +214,9 @@ func (c configuration) withDefaults() configuration {
 	if c.Kafka.TopicReplicas == 0 {
 		c.Kafka.TopicReplicas = defaultTopicReplicas
 	}
+	if c.CompanyLogin.SessionLifetime == 0 {
+		c.CompanyLogin.SessionLifetime = defaultSessionLifetime
+	}
 	return c
 }
 
@@ -205,6 +233,9 @@ func (c configuration) validate() error {
 	errs = append(errs, c.Telemetry.validate()...)
 	errs = append(errs, c.Outbox.validate()...)
 	errs = append(errs, c.Kafka.validate()...)
+	if c.CompanyLogin.SessionLifetime < 0 {
+		errs = append(errs, fmt.Errorf("company_login.session_lifetime %w", errNegativeSetting))
+	}
 	if c.Database.MinConns > c.Database.MaxConns {
 		errs = append(errs, errPoolSize)
 	}
@@ -239,12 +270,44 @@ func (t telemetryConfiguration) validate() []error {
 		if setting.value == "" {
 			continue
 		}
-		if parsed, err := url.Parse(setting.value); err != nil ||
-			(parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			errs = append(errs, fmt.Errorf("%s %q: %w", setting.key, setting.value, errInvalidURL))
+		if err := checkURL(setting.key, setting.value); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errs
+}
+
+// checkURL reports a value that is not an absolute http(s) URL.
+func checkURL(key, value string) error {
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("%s %q: %w", key, value, errInvalidURL)
+	}
+	return nil
+}
+
+// settings reads this service's registration at the company login from the
+// env vars c names. on is false when no issuer URL is set.
+func (c companyLoginConfiguration) settings(getenv func(string) string) (
+	settings companylogin.Settings, on bool, err error,
+) {
+	issuerURL := getenv(c.IssuerURLEnv)
+	if issuerURL == "" {
+		return companylogin.Settings{}, false, nil
+	}
+	clientID, publicURL := getenv(c.ClientIDEnv), getenv(c.PublicURLEnv)
+	clientSecret, secretErr := platform.LoadSecret(getenv, c.ClientSecretEnv)
+	errs := []error{checkURL(c.IssuerURLEnv, issuerURL), checkURL(c.PublicURLEnv, publicURL), secretErr}
+	if clientID == "" {
+		errs = append(errs, fmt.Errorf("%s %w", c.ClientIDEnv, errRequired))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return companylogin.Settings{}, false, err
+	}
+	return companylogin.Settings{
+		IssuerURL: issuerURL, ClientID: clientID, ClientSecret: clientSecret,
+		RedirectURL: strings.TrimSuffix(publicURL, "/") + rest.SignInCallbackPath,
+	}, true, nil
 }
 
 // validate reports every negative setting in the outbox block.
