@@ -16,7 +16,7 @@
 // a clean stop). Every other file covers one use case end to end:
 // teams_test.go (teams, keys, their audit trail and events),
 // people_test.go (who may sign in, and what each role may do),
-// sign_in_test.go (signing in with a company account, sessions) and
+// sign_in_test.go (signing up and in, passwords, sessions) and
 // key_snapshot_test.go (the internal API the gateways load keys from).
 package main_test
 
@@ -29,7 +29,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,7 +42,6 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	main "github.com/switchyard-hq/team-manager/cmd/team-manager"
-	"github.com/switchyard-hq/team-manager/internal/mock/companylogin"
 	"github.com/switchyard-hq/team-manager/internal/testutil"
 )
 
@@ -86,8 +84,6 @@ var (
 	// check what the service wrote and published.
 	databaseURL string //nolint:gochecknoglobals // see above
 	kafkaBroker string //nolint:gochecknoglobals // see above
-	// companyLoginURL is the mock company login people sign in at.
-	companyLoginURL string //nolint:gochecknoglobals // see above
 )
 
 func TestMain(m *testing.M) {
@@ -104,12 +100,6 @@ func runE2E(m *testing.M) int {
 		return 1
 	}
 	defer stopContainers()
-	stopCompanyLogin, err := startCompanyLogin()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "e2e:", err)
-		return 1
-	}
-	defer stopCompanyLogin()
 
 	// 2. Config: the shipped test profile, which points at those resources;
 	// secrets come from testEnv.
@@ -178,20 +168,6 @@ func startContainers() (func(), error) {
 	return stop, nil
 }
 
-// startCompanyLogin serves the mock company login and returns a function
-// that stops it.
-func startCompanyLogin() (func(), error) {
-	server := httptest.NewUnstartedServer(nil)
-	companyLoginURL = "http://" + server.Listener.Addr().String()
-	provider, err := companylogin.NewProvider(companyLoginURL, companyLoginURL, publicURL+"/admin/v1/sign-in/callback")
-	if err != nil {
-		return nil, fmt.Errorf("start the company login: %w", err)
-	}
-	server.Config.Handler = provider.Handler()
-	server.Start()
-	return server.Close, nil
-}
-
 // testEnv is the environment the service under test reads secrets from.
 func testEnv(name string) string {
 	switch name {
@@ -201,12 +177,6 @@ func testEnv(name string) string {
 		return testAdminToken
 	case "SWITCHYARD_SERVICE_TOKEN":
 		return testServiceToken
-	case "SWITCHYARD_LOGIN_ISSUER_URL":
-		return companyLoginURL
-	case "SWITCHYARD_LOGIN_CLIENT_ID":
-		return companylogin.ClientID
-	case "SWITCHYARD_LOGIN_CLIENT_SECRET":
-		return companylogin.ClientSecret
 	case "SWITCHYARD_PUBLIC_URL":
 		return publicURL
 	default:
@@ -454,18 +424,9 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 		},
 		"negative session": {
 			args:    replaced("session_lifetime: 12h", "session_lifetime: -1h"),
-			wantErr: "company_login.session_lifetime must not be negative",
+			wantErr: "sign_in.session_lifetime must not be negative",
 		},
-		"company login without its registration": {
-			args: configFile(valid), wantErr: "SWITCHYARD_LOGIN_CLIENT_ID is required",
-			getenv: func(name string) string {
-				if name == "SWITCHYARD_LOGIN_CLIENT_ID" || name == "SWITCHYARD_LOGIN_CLIENT_SECRET" {
-					return ""
-				}
-				return testEnv(name)
-			},
-		},
-		"company login with a bad public URL": {
+		"bad public URL": {
 			args: configFile(valid), wantErr: `SWITCHYARD_PUBLIC_URL "localhost"`,
 			getenv: func(name string) string {
 				if name == "SWITCHYARD_PUBLIC_URL" {

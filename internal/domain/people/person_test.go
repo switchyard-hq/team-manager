@@ -18,17 +18,12 @@ func sara(t *testing.T) *Person {
 	return person
 }
 
-func saraAccount(subject string) SignedInAccount {
-	return SignedInAccount{
-		Issuer: "https://login.example.com", Subject: subject, Email: "SARA@example.com", EmailVerified: true,
-	}
-}
-
 func TestNewPerson_NormalizesTheEmail(t *testing.T) {
 	t.Parallel()
 	person := sara(t)
 	assert.Equal(t, "sara@example.com", person.Email())
 	assert.True(t, person.Role().CanChange())
+	assert.Equal(t, Invited, person.Status())
 }
 
 func TestNewPerson_ReportsEveryInvalidField(t *testing.T) {
@@ -40,6 +35,8 @@ func TestNewPerson_ReportsEveryInvalidField(t *testing.T) {
 		require.ErrorIs(t, err, ErrMissingID)
 		require.ErrorIs(t, err, ErrInvalidEmail, email)
 		require.ErrorIs(t, err, ErrInvalidRole)
+		_, err = SignUp("person-1", email, "hash", testNow)
+		require.ErrorIs(t, err, ErrInvalidEmail, email)
 	}
 }
 
@@ -51,28 +48,67 @@ func TestRole_OnlyAnAdminMayChangeThings(t *testing.T) {
 	assert.False(t, Role("").CanChange())
 }
 
-func TestPerson_SignIn(t *testing.T) {
+func TestSignUp_WaitsForAnAdmin(t *testing.T) {
+	t.Parallel()
+	person, err := SignUp("person-2", "omar@example.com", "hash", testNow)
+	require.NoError(t, err)
+	assert.Equal(t, Waiting, person.Status())
+	require.ErrorIs(t, person.SignIn(false, testNow), ErrWrongPassword, "a stranger does not learn that they wait")
+	require.ErrorIs(t, person.SignIn(true, testNow), ErrWaiting)
+	require.NoError(t, person.ChangeRole(Member))
+	assert.Equal(t, Active, person.Status())
+	require.NoError(t, person.SignIn(true, testNow))
+}
+
+func TestPerson_TooManyWrongPasswordsLock(t *testing.T) {
 	t.Parallel()
 	person := sara(t)
-	unverified := saraAccount("account-1")
-	unverified.EmailVerified = false
-	require.ErrorIs(t, person.SignIn(unverified), ErrEmailUnverified)
-	otherEmail := saraAccount("account-1")
-	otherEmail.Email = "omar@example.com"
-	require.ErrorIs(t, person.SignIn(otherEmail), ErrEmailUnverified)
+	for range maxFailedSignIns - 1 {
+		require.ErrorIs(t, person.SignIn(false, testNow), ErrWrongPassword)
+	}
+	require.NoError(t, person.SignIn(true, testNow), "the right one starts the count again")
+	for range maxFailedSignIns {
+		require.ErrorIs(t, person.SignIn(false, testNow), ErrWrongPassword)
+	}
+	require.ErrorIs(t, person.SignIn(true, testNow.Add(lockDuration-time.Second)), ErrLocked)
+	require.NoError(t, person.SignIn(true, testNow.Add(lockDuration)))
+}
 
-	require.NoError(t, person.SignIn(saraAccount("account-1")))
-	require.NoError(t, person.SignIn(unverified), "the account counts now, not the email")
-	require.NoError(t, person.SignIn(otherEmail), "an email changed at the company login")
-	require.ErrorIs(t, person.SignIn(saraAccount("account-2")), ErrOtherAccount, "a new account with an old email")
+func TestPerson_PasswordLinkWorksOnceAndLiftsALock(t *testing.T) {
+	t.Parallel()
+	person := sara(t)
+	require.ErrorIs(t, person.ChoosePassword("hash", testNow), ErrLinkExpired, "no link is open")
+	for range maxFailedSignIns {
+		require.ErrorIs(t, person.SignIn(false, testNow), ErrWrongPassword)
+	}
+	require.NoError(t, person.OpenPasswordLink(PasswordLink{Hash: "link", ExpiresAt: testNow.Add(time.Hour)}))
+	require.ErrorIs(t, person.ChoosePassword("hash", testNow.Add(time.Hour)), ErrLinkExpired)
+	require.NoError(t, person.ChoosePassword("hash", testNow))
+	assert.Equal(t, Active, person.Status())
+	require.NoError(t, person.SignIn(true, testNow))
+	require.ErrorIs(t, person.ChoosePassword("other", testNow), ErrLinkExpired)
 }
 
 func TestPerson_RemovedStaysRemoved(t *testing.T) {
 	t.Parallel()
 	person := sara(t)
-	require.NoError(t, person.SignIn(saraAccount("account-1")))
 	require.NoError(t, person.Remove(testNow))
 	require.ErrorIs(t, person.Remove(testNow), ErrRemoved)
 	require.ErrorIs(t, person.ChangeRole(Member), ErrRemoved)
-	require.ErrorIs(t, person.SignIn(saraAccount("account-1")), ErrRemoved)
+	require.ErrorIs(t, person.SignIn(true, testNow), ErrRemoved)
+	require.ErrorIs(t, person.OpenPasswordLink(PasswordLink{}), ErrRemoved)
+}
+
+func TestCheckPassword(t *testing.T) {
+	t.Parallel()
+	for _, good := range []string{
+		"four words in a row", "Tr0ub4dor&3xyz", "ایک لمبا پاس ورڈ", strings.Repeat("abcdefgh", 16),
+	} {
+		require.NoError(t, CheckPassword("sara.khan@example.com", good), good)
+	}
+	for _, weak := range []string{
+		"", "short-one-1", "aaaaaaaaaaaaaaaa", "121212121212", "Sara.Khan-2026!", strings.Repeat("abcdefgh", 16) + "i",
+	} {
+		require.ErrorIs(t, CheckPassword("sara.khan@example.com", weak), ErrWeakPassword, weak)
+	}
 }

@@ -40,13 +40,16 @@ type OutboxMessage struct {
 }
 
 type Person struct {
-	ID             string
-	Email          string
-	Role           string
-	AccountIssuer  *string
-	AccountSubject *string
-	AddedAt        time.Time
-	RemovedAt      *time.Time
+	ID                    string
+	Email                 string
+	Role                  *string
+	AddedAt               time.Time
+	RemovedAt             *time.Time
+	PasswordHash          *string
+	PasswordLinkHash      *string
+	PasswordLinkExpiresAt *time.Time
+	FailedSignIns         int32
+	LockedUntil           *time.Time
 }
 
 type Session struct {

@@ -85,9 +85,8 @@ type keyList struct {
 	Data []keyResponse `json:"data"`
 } //	@name	APIKeyList
 
-// addPersonRequest lets a person sign in.
+// addPersonRequest gives a person access before they ask.
 type addPersonRequest struct {
-	// The address of their company account.
 	Email string `example:"sara@example.com" json:"email" validate:"required"`
 	// member and approver may look at everything; admin may also change it.
 	Role string `enums:"member,approver,admin" json:"role" validate:"required"`
@@ -102,10 +101,13 @@ type changeRoleRequest struct {
 type personResponse struct {
 	ID    string `example:"0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a" json:"id"`
 	Email string `example:"sara@example.com"                     json:"email"`
-	Role  string `enums:"member,approver,admin"                  json:"role"`
-	// Whether they have signed in at least once.
-	HasSignedIn bool      `json:"has_signed_in"`
-	AddedAt     time.Time `json:"added_at"`
+	// Left out while they wait for an admin.
+	Role string `enums:"member,approver,admin" json:"role,omitempty"`
+	// waiting: signed up, and an admin has to give them a role; invited: added by an admin, and has to choose
+	// a password with a link; active: can sign in.
+	Status string `enums:"waiting,invited,active" json:"status"`
+	// When they signed up or were added.
+	AddedAt time.Time `json:"added_at"`
 } //	@name	Person
 
 // personList is everyone who may use the console, by email.
@@ -120,11 +122,24 @@ type meResponse struct {
 	Role  string `enums:"member,approver,admin" json:"role"`
 } //	@name	Me
 
-// signInOptionsResponse says how one can sign in.
-type signInOptionsResponse struct {
-	// Whether a company login is set up; if not, only the admin token works.
-	CompanyLogin bool `json:"company_login"`
-} //	@name	SignInOptions
+// credentialsRequest is what a person signs up or in with.
+type credentialsRequest struct {
+	Email    string `example:"sara@example.com"    json:"email"    validate:"required"`
+	Password string `example:"four words in a row" json:"password" validate:"required"`
+} //	@name	Credentials
+
+// choosePasswordRequest sets a password through a link.
+type choosePasswordRequest struct {
+	// The link's secret, as the admin got it.
+	Secret   string `json:"secret"                 validate:"required"`
+	Password string `example:"four words in a row" json:"password"     validate:"required"`
+} //	@name	ChoosePasswordRequest
+
+// passwordLinkResponse is a new password link; its secret is shown only once.
+type passwordLinkResponse struct {
+	Secret    string    `json:"secret"`
+	ExpiresAt time.Time `json:"expires_at"`
+} //	@name	PasswordLink
 
 // sessionCheckRequest asks who a session belongs to.
 type sessionCheckRequest struct {
@@ -149,7 +164,7 @@ func toPersonResponse(person *people.Person) personResponse {
 	state := person.State()
 	return personResponse{
 		ID: state.ID, Email: state.Email, Role: string(state.Role),
-		HasSignedIn: state.Account != people.CompanyAccount{}, AddedAt: state.AddedAt,
+		Status: string(person.Status()), AddedAt: state.AddedAt,
 	}
 }
 

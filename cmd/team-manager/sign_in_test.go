@@ -15,12 +15,12 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/switchyard-hq/team-manager/internal/mock/companylogin"
 )
 
-// browser is a person's browser: it keeps cookies, and stops at redirects
-// so a test can follow them one by one.
+// goodPassword is every test person's, unless a test says otherwise.
+const goodPassword = "four words in a row"
+
+// browser is a person's browser: it keeps cookies.
 type browser struct {
 	client *http.Client
 }
@@ -29,54 +29,45 @@ func newBrowser(t *testing.T) *browser {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
-	return &browser{client: &http.Client{
-		Jar: jar, Timeout: requestTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &browser{client: &http.Client{Jar: jar, Timeout: requestTimeout}}
 }
 
-// open sends a request as the console does; site is its Sec-Fetch-Site.
-func (b *browser) open(t *testing.T, method, address, body, site string) (reply, http.Header) {
+// open sends a request as a page on site does; site is its Sec-Fetch-Site.
+func (b *browser) open(t *testing.T, method, path, body, site string) reply {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), method, address, strings.NewReader(body))
+	request, err := http.NewRequestWithContext(t.Context(), method, serviceURL+path, strings.NewReader(body))
 	require.NoError(t, err)
-	if site != "" {
-		request.Header.Set("Sec-Fetch-Site", site)
-	}
+	request.Header.Set("Sec-Fetch-Site", site)
 	response, err := b.client.Do(request)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	data, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
-	return reply{code: response.StatusCode, body: string(data)}, response.Header
+	return reply{code: response.StatusCode, body: string(data)}
 }
 
 // console calls the admin API as the console's page does.
 func (b *browser) console(t *testing.T, method, path, body string) reply {
 	t.Helper()
-	answer, _ := b.open(t, method, serviceURL+path, body, "same-origin")
-	return answer
+	return b.open(t, method, path, body, "same-origin")
 }
 
-// atCompanyLogin starts a sign-in, signs in at the company login with email
-// and returns where that sends the browser back to.
-func (b *browser) atCompanyLogin(t *testing.T, email string) string {
+// signUp asks for access.
+func (b *browser) signUp(t *testing.T, email, password string) reply {
 	t.Helper()
-	started, headers := b.open(t, http.MethodGet, serviceURL+"/admin/v1/sign-in", "", "same-origin")
-	require.Equal(t, http.StatusFound, started.code, started.body)
-	companyLogin := headers.Get("Location")
-	require.True(t, strings.HasPrefix(companyLogin, companyLoginURL+"/authorize?"), companyLogin)
-	accepted, headers := b.open(t, http.MethodGet, companyLogin+"&login_hint="+url.QueryEscape(email), "", "")
-	require.Equal(t, http.StatusFound, accepted.code, accepted.body)
-	return headers.Get("Location")
+	return b.console(t, http.MethodPost, "/admin/v1/sign-up", `{"email":"`+email+`","password":"`+password+`"}`)
 }
 
-// signIn signs in with email and returns the page the browser ends up at.
-func (b *browser) signIn(t *testing.T, email string) string {
+// signIn signs in, or is refused.
+func (b *browser) signIn(t *testing.T, email, password string) reply {
 	t.Helper()
-	done, headers := b.open(t, http.MethodGet, b.atCompanyLogin(t, email), "", "cross-site")
-	require.Equal(t, http.StatusFound, done.code, done.body)
-	return headers.Get("Location")
+	return b.console(t, http.MethodPost, "/admin/v1/sign-in", `{"email":"`+email+`","password":"`+password+`"}`)
+}
+
+// choosePassword uses a password link.
+func (b *browser) choosePassword(t *testing.T, secret, password string) reply {
+	t.Helper()
+	return b.console(t, http.MethodPost, "/admin/v1/password", `{"secret":"`+secret+`","password":"`+password+`"}`)
 }
 
 // session is the value of the browser's session cookie.
@@ -92,23 +83,50 @@ func (b *browser) session(t *testing.T) string {
 	return ""
 }
 
-// addPerson lets a new person sign in and returns their ID and email.
-func addPerson(t *testing.T, role string) (id, email string) {
+// personID finds who has access, or waits for it, by email.
+func personID(t *testing.T, email string) string {
+	t.Helper()
+	var id string
+	require.NoError(t, openDatabase(t).QueryRow(t.Context(),
+		"SELECT id FROM people WHERE email = $1 AND removed_at IS NULL", email).Scan(&id))
+	return id
+}
+
+// signedUp returns the ID and email of a new person who waits for an admin.
+func signedUp(t *testing.T) (id, email string) {
 	t.Helper()
 	email = uniqueSlug(t) + "@example.com"
-	added := admin(t, http.MethodPost, "/admin/v1/people", `{"email":"`+email+`","role":"`+role+`"}`)
-	require.Equal(t, http.StatusCreated, added.code, added.body)
-	id, _ = added.decoded(t)["id"].(string)
-	return id, email
+	asked := newBrowser(t).signUp(t, email, goodPassword)
+	require.Equal(t, http.StatusAccepted, asked.code, asked.body)
+	return personID(t, email), email
+}
+
+// letIn gives a person a role, as an admin does.
+func letIn(t *testing.T, id, role string) {
+	t.Helper()
+	accepted := admin(t, http.MethodPatch, "/admin/v1/people/"+id, `{"role":"`+role+`"}`)
+	require.Equal(t, http.StatusOK, accepted.code, accepted.body)
 }
 
 // signedIn returns the browser of a new person with role who has signed in.
 func signedIn(t *testing.T, role string) (person *browser, id, email string) {
 	t.Helper()
-	id, email = addPerson(t, role)
+	id, email = signedUp(t)
+	letIn(t, id, role)
 	person = newBrowser(t)
-	require.Equal(t, "/console/", person.signIn(t, email))
+	answer := person.signIn(t, email, goodPassword)
+	require.Equal(t, http.StatusNoContent, answer.code, answer.body)
 	return person, id, email
+}
+
+// passwordLink makes a password link for a person and returns its secret.
+func passwordLink(t *testing.T, id string) string {
+	t.Helper()
+	made := admin(t, http.MethodPost, "/admin/v1/people/"+id+"/password-link", "")
+	require.Equal(t, http.StatusCreated, made.code, made.body)
+	secret, _ := made.decoded(t)["secret"].(string)
+	require.NotEmpty(t, secret)
+	return secret
 }
 
 // auditOf lists "action: detail" for what actor did, oldest first.
@@ -128,19 +146,66 @@ func auditOf(t *testing.T, pool *pgxpool.Pool, actor string) []string {
 	return actions
 }
 
-// TestSignIn_AuditLogNamesThePerson: an admin signs in with their company
-// account and works in the console; the audit log says who did it, and
-// signing out ends the session for good.
+// TestSignUp_WaitsUntilAnAdminLetsThemIn: signing up alone opens nothing.
+// An admin sees who is waiting and gives them a role; then they sign in.
+func TestSignUp_WaitsUntilAnAdminLetsThemIn(t *testing.T) {
+	t.Parallel()
+	pool := openDatabase(t)
+	id, email := signedUp(t)
+	omar := newBrowser(t)
+	waiting := omar.signIn(t, email, goodPassword)
+	assert.Equal(t, http.StatusForbidden, waiting.code)
+	assert.Contains(t, waiting.body, `"code":"waiting_for_admin"`)
+	assert.Empty(t, omar.session(t))
+	assert.Contains(t, admin(t, http.MethodGet, "/admin/v1/people", "").body, `"email":"`+email+`","status":"waiting"`)
+
+	letIn(t, id, "member")
+	require.Equal(t, http.StatusNoContent, omar.signIn(t, strings.ToUpper(email), goodPassword).code)
+	assert.JSONEq(t, `{"email":"`+email+`","role":"member"}`, omar.console(t, http.MethodGet, "/admin/v1/me", "").body)
+	assert.Equal(t, []string{
+		"person.signed_up", "person.sign_in_refused: waiting for an admin to let them in", "person.signed_in: member",
+	}, auditOf(t, pool, email))
+
+	var stored string
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT password_hash FROM people WHERE id = $1", id).Scan(&stored))
+	assert.True(t, strings.HasPrefix(stored, "$argon2id$"), "a password is stored only as its hash")
+}
+
+// TestSignUp_DoesNotSayWhoHasAnAccount: signing up again, even with another
+// password, gets the same answer and changes nothing.
+func TestSignUp_DoesNotSayWhoHasAnAccount(t *testing.T) {
+	t.Parallel()
+	_, _, email := signedIn(t, "admin")
+	stranger := newBrowser(t)
+	assert.Equal(t, reply{code: http.StatusAccepted}, stranger.signUp(t, email, "a password of my own"))
+	wrong := stranger.signIn(t, email, "a password of my own")
+	unknown := stranger.signIn(t, uniqueSlug(t)+"@example.com", "a password of my own")
+	assert.Equal(t, http.StatusUnauthorized, wrong.code)
+	assert.Contains(t, wrong.body, `"code":"wrong_credentials"`)
+	assert.Equal(t, unknown, wrong)
+	assert.Empty(t, stranger.session(t))
+}
+
+func TestSignUp_RefusesBadRequests(t *testing.T) {
+	t.Parallel()
+	visitor := newBrowser(t)
+	both := visitor.signUp(t, "sara", "short")
+	assert.Equal(t, http.StatusBadRequest, both.code)
+	assert.Contains(t, both.body, "email: must be an email address")
+	assert.Contains(t, both.body, "password: must have 12 to 128 characters")
+}
+
+// TestSignIn_AuditLogNamesThePerson: an admin signs in and works in the
+// console; the audit log says who did it, and signing out ends the session
+// for good.
 func TestSignIn_AuditLogNamesThePerson(t *testing.T) {
 	t.Parallel()
 	pool := openDatabase(t)
 	sara, _, email := signedIn(t, "admin")
-	assert.JSONEq(t, `{"email":"`+email+`","role":"admin"}`, sara.console(t, http.MethodGet, "/admin/v1/me", "").body)
-
 	created := sara.console(t, http.MethodPost, "/admin/v1/teams",
 		`{"slug":"`+uniqueSlug(t)+`","name":"Search","rps":5,"burst":5}`)
 	require.Equal(t, http.StatusCreated, created.code, created.body)
-	assert.Equal(t, []string{"person.signed_in: admin", "team.created"}, auditOf(t, pool, email))
+	assert.Equal(t, []string{"person.signed_up", "person.signed_in: admin", "team.created"}, auditOf(t, pool, email))
 
 	session := sara.session(t)
 	require.NotEmpty(t, session)
@@ -155,55 +220,61 @@ func TestSignIn_AuditLogNamesThePerson(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, sara.console(t, http.MethodGet, "/admin/v1/me", "").code)
 }
 
-// TestSignIn_RefusesWhoMayNotSignIn: people nobody added, and addresses the
-// company login has not verified, get no session, and the audit log says why.
-func TestSignIn_RefusesWhoMayNotSignIn(t *testing.T) {
+// TestSignIn_LocksAfterTenWrongPasswords: then even the right password is
+// refused, with the same answer; who is signed in stays so, and a password
+// link opens the account again.
+func TestSignIn_LocksAfterTenWrongPasswords(t *testing.T) {
+	t.Parallel()
+	sara, id, email := signedIn(t, "member")
+	guesser := newBrowser(t)
+	var wrong reply
+	for range 10 {
+		wrong = guesser.signIn(t, email, "not the password")
+		require.Equal(t, http.StatusUnauthorized, wrong.code)
+	}
+	assert.Equal(t, wrong, guesser.signIn(t, email, goodPassword))
+	assert.Equal(t, http.StatusOK, sara.console(t, http.MethodGet, "/admin/v1/me", "").code)
+
+	require.Equal(t, http.StatusNoContent, guesser.choosePassword(t, passwordLink(t, id), "another good one").code)
+	assert.Equal(t, http.StatusNoContent, sara.signIn(t, email, "another good one").code)
+}
+
+// TestPasswordLink_ReplacesAForgottenPassword: the link works once, ends
+// the person's sessions and leaves only the new password working.
+func TestPasswordLink_ReplacesAForgottenPassword(t *testing.T) {
 	t.Parallel()
 	pool := openDatabase(t)
-	unverified := uniqueSlug(t) + "@" + companylogin.UnverifiedDomain
-	require.Equal(t, http.StatusCreated,
-		admin(t, http.MethodPost, "/admin/v1/people", `{"email":"`+unverified+`","role":"admin"}`).code)
-	for email, reason := range map[string]string{
-		uniqueSlug(t) + "@example.com": "no admin has added this person",
-		unverified:                     "the company login has not verified this email address",
-	} {
-		visitor := newBrowser(t)
-		assert.Equal(t, "/console/?sign_in=refused", visitor.signIn(t, email))
-		assert.Empty(t, visitor.session(t))
-		assert.Equal(t, []string{"person.sign_in_refused: " + reason}, auditOf(t, pool, email))
-	}
+	sara, id, email := signedIn(t, "member")
+	replaced, secret := passwordLink(t, id), passwordLink(t, id)
+	visitor := newBrowser(t)
+	assert.Equal(t, http.StatusNotFound, visitor.choosePassword(t, replaced, "another good one").code)
+	assert.Equal(t, http.StatusBadRequest, visitor.choosePassword(t, secret, "short").code)
+	name, _, _ := strings.Cut(email, "@")
+	assert.Equal(t, http.StatusBadRequest, visitor.choosePassword(t, secret, name+" 2026").code)
+	require.Equal(t, http.StatusNoContent, visitor.choosePassword(t, secret, "another good one").code)
+	assert.Equal(t, http.StatusNotFound, visitor.choosePassword(t, secret, "a third good one").code)
+
+	assert.Equal(t, http.StatusUnauthorized, sara.console(t, http.MethodGet, "/admin/v1/me", "").code)
+	assert.Equal(t, http.StatusUnauthorized, sara.signIn(t, email, goodPassword).code)
+	assert.Equal(t, http.StatusNoContent, sara.signIn(t, email, "another good one").code)
+	assert.Contains(t, auditOf(t, pool, email), "person.password_chosen: member")
+
+	late := passwordLink(t, id)
+	_, err := pool.Exec(t.Context(), "UPDATE people SET password_link_expires_at = $2 WHERE id = $1",
+		id, time.Now().Add(-time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, visitor.choosePassword(t, late, "a third good one").code)
 }
 
-// TestSignIn_RefusesAnAnswerThisBrowserDidNotAskFor: a link that would sign
-// a victim in to the attacker's account does nothing, and a sign-in's
-// answer works once.
-func TestSignIn_RefusesAnAnswerThisBrowserDidNotAskFor(t *testing.T) {
-	t.Parallel()
-	_, email := addPerson(t, "admin")
-	attacker, victim := newBrowser(t), newBrowser(t)
-	link := attacker.atCompanyLogin(t, email)
-	victim.atCompanyLogin(t, email) // the victim has a sign-in of their own under way
-	callback := serviceURL + "/admin/v1/sign-in/callback"
-	for _, address := range []string{link, callback, callback + "?error=access_denied"} {
-		_, headers := victim.open(t, http.MethodGet, address, "", "cross-site")
-		assert.Equal(t, "/console/?sign_in=failed", headers.Get("Location"))
-		assert.Empty(t, victim.session(t))
-	}
-
-	_, headers := attacker.open(t, http.MethodGet, link, "", "cross-site")
-	require.Equal(t, "/console/", headers.Get("Location"))
-	_, headers = attacker.open(t, http.MethodGet, link, "", "cross-site")
-	assert.Equal(t, "/console/?sign_in=failed", headers.Get("Location"), "the same answer again")
-}
-
-// TestSignIn_RefusesChangesFromAnotherSite: the browser sends the cookie by
-// itself, so a page elsewhere must not be able to use it.
-func TestSignIn_RefusesChangesFromAnotherSite(t *testing.T) {
+// TestSignIn_RefusesRequestsFromAnotherSite: the browser sends the cookie by
+// itself, so a page elsewhere must not be able to use it, nor sign a victim
+// in to the attacker's account.
+func TestSignIn_RefusesRequestsFromAnotherSite(t *testing.T) {
 	t.Parallel()
 	sara, _, _ := signedIn(t, "admin")
-	for _, path := range []string{"/admin/v1/teams", "/admin/v1/sign-out"} {
-		answer, _ := sara.open(t, http.MethodPost, serviceURL+path, `{}`, "cross-site")
-		assert.Equal(t, http.StatusForbidden, answer.code, path)
+	for _, path := range []string{"teams", "sign-up", "sign-in", "password", "sign-out"} {
+		assert.Equal(t, http.StatusForbidden,
+			sara.open(t, http.MethodPost, "/admin/v1/"+path, `{}`, "cross-site").code, path)
 	}
 	assert.Equal(t, http.StatusOK, sara.console(t, http.MethodGet, "/admin/v1/me", "").code)
 }
@@ -219,7 +290,7 @@ func TestSignIn_SessionEndsByItself(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, sara.console(t, http.MethodGet, "/admin/v1/me", "").code)
 
-	require.Equal(t, "/console/", sara.signIn(t, email))
+	require.Equal(t, http.StatusNoContent, sara.signIn(t, email, goodPassword).code)
 	var left int
 	require.NoError(t, pool.QueryRow(t.Context(), "SELECT count(*) FROM sessions WHERE person_id = $1", id).Scan(&left))
 	assert.Equal(t, 1, left)

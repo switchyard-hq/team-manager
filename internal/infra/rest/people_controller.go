@@ -14,6 +14,7 @@ import (
 type peopleService interface {
 	AddPerson(ctx context.Context, actor, email, role string) (*people.Person, error)
 	ChangeRole(ctx context.Context, actor, id, role string) (*people.Person, error)
+	CreatePasswordLink(ctx context.Context, actor, id string) (peopleadmin.PasswordLink, error)
 	RemovePerson(ctx context.Context, actor, id string) error
 	People(ctx context.Context) ([]*people.Person, error)
 }
@@ -33,7 +34,7 @@ func NewPeopleController(service peopleService, auth *AdminAuth, log *slog.Logge
 
 // listPeople answers GET /admin/v1/people.
 //
-//	@Summary	List the people who may use the console
+//	@Summary	List the people who may use the console, and who is waiting to
 //	@Tags		people
 //	@Produce	json
 //	@Security	AdminToken
@@ -56,8 +57,8 @@ func (c *PeopleController) listPeople(w http.ResponseWriter, r *http.Request) {
 
 // addPerson answers POST /admin/v1/people.
 //
-//	@Summary		Let a person sign in
-//	@Description	They sign in with the company account that has this email address.
+//	@Summary		Give a person access before they ask
+//	@Description	They choose their password with a link from /admin/v1/people/{id}/password-link.
 //	@Tags			people
 //	@Accept			json
 //	@Produce		json
@@ -85,8 +86,9 @@ func (c *PeopleController) addPerson(w http.ResponseWriter, r *http.Request) {
 
 // changeRole answers PATCH /admin/v1/people/{id}.
 //
-//	@Summary		Change a person's role
-//	@Description	It counts from their next request on.
+//	@Summary		Change a person's role, or let in who is waiting
+//	@Description	It counts from their next request on. Anyone can sign up with any address, so check with the
+//	@Description	person that it was them before letting them in.
 //	@Tags			people
 //	@Accept			json
 //	@Produce		json
@@ -118,9 +120,39 @@ func (c *PeopleController) changeRole(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toPersonResponse(person))
 }
 
+// createPasswordLink answers POST /admin/v1/people/{id}/password-link.
+//
+//	@Summary		Make a link to choose a password with
+//	@Description	For a person who has none yet or forgot theirs. It works once, for 24 hours, and replaces an
+//	@Description	earlier one. Whoever has it can sign in as that person, so give it to nobody else.
+//	@Tags			people
+//	@Produce		json
+//	@Security		AdminToken
+//	@Param			id	path		string	true	"person ID"
+//	@Success		201	{object}	passwordLinkResponse
+//	@Failure		401	{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure		403	{object}	errorBody	"only an admin may do this"
+//	@Failure		404	{object}	errorBody	"no such person"
+//	@Failure		409	{object}	errorBody	"person is removed"
+//	@Failure		429	{object}	errorBody	"too many failed logins from this IP"
+//	@Router			/admin/v1/people/{id}/password-link [post]
+func (c *PeopleController) createPasswordLink(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, peopleadmin.ErrPersonNotFound)
+	if !ok {
+		return
+	}
+	link, err := c.service.CreatePasswordLink(r.Context(), callerOf(r.Context()).name(), id)
+	if err != nil {
+		c.writeError(w, r, err)
+		return
+	}
+	w.Header().Set(cacheControl, neverCached)
+	writeJSON(w, http.StatusCreated, passwordLinkResponse{Secret: link.Secret, ExpiresAt: link.ExpiresAt})
+}
+
 // removePerson answers POST /admin/v1/people/{id}/remove.
 //
-//	@Summary	Take a person's access away and sign them out
+//	@Summary	Take a person's access away and sign them out, or turn down who is waiting
 //	@Tags		people
 //	@Security	AdminToken
 //	@Param		id	path	string	true	"person ID"

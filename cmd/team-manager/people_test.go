@@ -36,7 +36,9 @@ func TestPeople_RolesDecideWhoMayChangeThings(t *testing.T) {
 			}
 			assert.Equal(t, http.StatusForbidden,
 				omar.console(t, http.MethodPatch, "/admin/v1/people/"+id, `{"role":"admin"}`).code, "their own role")
-			assert.Equal(t, []string{"person.signed_in: " + role}, auditOf(t, openDatabase(t), email))
+			assert.Equal(t, http.StatusForbidden,
+				omar.console(t, http.MethodPost, "/admin/v1/people/"+id+"/password-link", "").code)
+			assert.Equal(t, []string{"person.signed_up", "person.signed_in: " + role}, auditOf(t, openDatabase(t), email))
 
 			promoted := admin(t, http.MethodPatch, "/admin/v1/people/"+id, `{"role":"admin"}`)
 			require.Equal(t, http.StatusOK, promoted.code, promoted.body)
@@ -56,7 +58,7 @@ func TestPeople_RemovedPersonIsOutAtOnce(t *testing.T) {
 	omar, omarID, omarEmail := signedIn(t, "member")
 
 	listed := sara.console(t, http.MethodGet, "/admin/v1/people", "")
-	assert.Contains(t, listed.body, `"email":"`+omarEmail+`","role":"member","has_signed_in":true`)
+	assert.Contains(t, listed.body, `"email":"`+omarEmail+`","role":"member","status":"active"`)
 	require.Equal(t, http.StatusConflict,
 		sara.console(t, http.MethodPost, "/admin/v1/people", `{"email":"`+omarEmail+`","role":"member"}`).code)
 	require.Equal(t, http.StatusOK,
@@ -66,14 +68,20 @@ func TestPeople_RemovedPersonIsOutAtOnce(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, sara.console(t, http.MethodPost, remove, "").code)
 
 	assert.Equal(t, http.StatusUnauthorized, omar.console(t, http.MethodGet, "/admin/v1/me", "").code)
-	assert.Equal(t, "/console/?sign_in=refused", omar.signIn(t, omarEmail))
+	assert.Equal(t, http.StatusUnauthorized, omar.signIn(t, omarEmail, goodPassword).code)
 	assert.NotContains(t, sara.console(t, http.MethodGet, "/admin/v1/people", "").body, omarEmail)
 	require.Equal(t, http.StatusCreated,
 		sara.console(t, http.MethodPost, "/admin/v1/people", `{"email":"`+omarEmail+`","role":"member"}`).code)
-	assert.Equal(t, "/console/", omar.signIn(t, omarEmail))
+	assert.Contains(t, sara.console(t, http.MethodGet, "/admin/v1/people", "").body,
+		`"email":"`+omarEmail+`","role":"member","status":"invited"`)
+	assert.Equal(t, http.StatusUnauthorized, omar.signIn(t, omarEmail, goodPassword).code, "the old password is gone")
+	require.Equal(t, http.StatusNoContent,
+		omar.choosePassword(t, passwordLink(t, personID(t, omarEmail)), goodPassword).code)
+	assert.Equal(t, http.StatusNoContent, omar.signIn(t, omarEmail, goodPassword).code)
 
 	assert.Equal(t, []string{
-		"person.signed_in: admin", "person.role_changed: approver", "person.removed: approver", "person.added: member",
+		"person.signed_up", "person.signed_in: admin",
+		"person.role_changed: approver", "person.removed: approver", "person.added: member",
 	}, auditOf(t, pool, saraEmail))
 }
 
@@ -85,4 +93,5 @@ func TestPeople_RefuseBadRequests(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, admin(t, http.MethodPatch, nobody, `{"role":"owner"}`).code)
 	assert.Equal(t, http.StatusNotFound, admin(t, http.MethodPatch, nobody, `{"role":"admin"}`).code)
 	assert.Equal(t, http.StatusNotFound, admin(t, http.MethodPost, nobody+"/remove", "").code)
+	assert.Equal(t, http.StatusNotFound, admin(t, http.MethodPost, nobody+"/password-link", "").code)
 }

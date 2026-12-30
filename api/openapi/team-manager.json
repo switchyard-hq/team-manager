@@ -110,6 +110,52 @@
                 }
             }
         },
+        "/admin/v1/password": {
+            "post": {
+                "description": "The link works once. Every session of the person ends.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "Choose a password with a link from an admin",
+                "parameters": [
+                    {
+                        "description": "the link's secret and the new password",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ChoosePasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "weak password",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "sent by another site",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "the link was used, replaced or has expired",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/people": {
             "get": {
                 "security": [
@@ -123,7 +169,7 @@
                 "tags": [
                     "people"
                 ],
-                "summary": "List the people who may use the console",
+                "summary": "List the people who may use the console, and who is waiting to",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -151,7 +197,7 @@
                         "AdminToken": []
                     }
                 ],
-                "description": "They sign in with the company account that has this email address.",
+                "description": "They choose their password with a link from /admin/v1/people/{id}/password-link.",
                 "consumes": [
                     "application/json"
                 ],
@@ -161,7 +207,7 @@
                 "tags": [
                     "people"
                 ],
-                "summary": "Let a person sign in",
+                "summary": "Give a person access before they ask",
                 "parameters": [
                     {
                         "description": "the person",
@@ -220,7 +266,7 @@
                         "AdminToken": []
                     }
                 ],
-                "description": "It counts from their next request on.",
+                "description": "It counts from their next request on. Anyone can sign up with any address, so check with the\nperson that it was them before letting them in.",
                 "consumes": [
                     "application/json"
                 ],
@@ -230,7 +276,7 @@
                 "tags": [
                     "people"
                 ],
-                "summary": "Change a person's role",
+                "summary": "Change a person's role, or let in who is waiting",
                 "parameters": [
                     {
                         "type": "string",
@@ -295,6 +341,70 @@
                 }
             }
         },
+        "/admin/v1/people/{id}/password-link": {
+            "post": {
+                "security": [
+                    {
+                        "AdminToken": []
+                    }
+                ],
+                "description": "For a person who has none yet or forgot theirs. It works once, for 24 hours, and replaces an\nearlier one. Whoever has it can sign in as that person, so give it to nobody else.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "people"
+                ],
+                "summary": "Make a link to choose a password with",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "person ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/PasswordLink"
+                        }
+                    },
+                    "401": {
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "no such person",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "person is removed",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/v1/people/{id}/remove": {
             "post": {
                 "security": [
@@ -305,7 +415,7 @@
                 "tags": [
                     "people"
                 ],
-                "summary": "Take a person's access away and sign them out",
+                "summary": "Take a person's access away and sign them out, or turn down who is waiting",
                 "parameters": [
                     {
                         "type": "string",
@@ -353,73 +463,46 @@
             }
         },
         "/admin/v1/sign-in": {
-            "get": {
-                "description": "For browsers: goes to the company login, which comes back to /admin/v1/sign-in/callback.",
-                "tags": [
-                    "sign-in"
-                ],
-                "summary": "Sign in with a company account",
-                "responses": {
-                    "302": {
-                        "description": "Found"
-                    },
-                    "404": {
-                        "description": "no company login is set up",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/admin/v1/sign-in/callback": {
-            "get": {
-                "description": "The company login sends the browser here; it goes on to the console, signed in.",
-                "tags": [
-                    "sign-in"
-                ],
-                "summary": "Finish signing in",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "ties the answer to the browser that asked",
-                        "name": "state",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "redeemed for who signed in",
-                        "name": "code",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "302": {
-                        "description": "Found"
-                    },
-                    "404": {
-                        "description": "no company login is set up",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/admin/v1/sign-in/options": {
-            "get": {
-                "produces": [
+            "post": {
+                "description": "Sets the session cookie, which every service behind /admin/ accepts.",
+                "consumes": [
                     "application/json"
                 ],
                 "tags": [
                     "sign-in"
                 ],
-                "summary": "How one can sign in",
-                "responses": {
-                    "200": {
-                        "description": "OK",
+                "summary": "Sign in with an email and password",
+                "parameters": [
+                    {
+                        "description": "the email and password",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SignInOptions"
+                            "$ref": "#/definitions/Credentials"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "not a sign-in",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "wrong_credentials: wrong email or password, or locked out",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "waiting_for_admin: no admin has let them in; or sent by another site",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     }
                 }
@@ -437,6 +520,52 @@
                     },
                     "403": {
                         "description": "sent by another site",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/sign-up": {
+            "post": {
+                "description": "An admin has to let the person in before they can sign in. The answer is the same for an\naddress that is already known, for which nothing changes.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "Ask for access to the console",
+                "parameters": [
+                    {
+                        "description": "the email and a new password",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/Credentials"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted"
+                    },
+                    "400": {
+                        "description": "invalid email or weak password",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "sent by another site",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many people are waiting for an admin",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -1102,7 +1231,6 @@
             ],
             "properties": {
                 "email": {
-                    "description": "The address of their company account.",
                     "type": "string",
                     "example": "sara@example.com"
                 },
@@ -1166,6 +1294,23 @@
                 }
             }
         },
+        "ChoosePasswordRequest": {
+            "type": "object",
+            "required": [
+                "password",
+                "secret"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string",
+                    "example": "four words in a row"
+                },
+                "secret": {
+                    "description": "The link's secret, as the admin got it.",
+                    "type": "string"
+                }
+            }
+        },
         "CreateTeamRequest": {
             "type": "object",
             "required": [
@@ -1226,11 +1371,28 @@
                 }
             }
         },
+        "Credentials": {
+            "type": "object",
+            "required": [
+                "email",
+                "password"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string",
+                    "example": "sara@example.com"
+                },
+                "password": {
+                    "type": "string",
+                    "example": "four words in a row"
+                }
+            }
+        },
         "Error": {
             "type": "object",
             "properties": {
                 "code": {
-                    "description": "invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict\nor internal_error.",
+                    "description": "invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict,\nwrong_credentials, waiting_for_admin or internal_error.",
                     "type": "string"
                 },
                 "message": {
@@ -1343,30 +1505,48 @@
                 }
             }
         },
+        "PasswordLink": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                }
+            }
+        },
         "Person": {
             "type": "object",
             "properties": {
                 "added_at": {
+                    "description": "When they signed up or were added.",
                     "type": "string"
                 },
                 "email": {
                     "type": "string",
                     "example": "sara@example.com"
                 },
-                "has_signed_in": {
-                    "description": "Whether they have signed in at least once.",
-                    "type": "boolean"
-                },
                 "id": {
                     "type": "string",
                     "example": "0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a"
                 },
                 "role": {
+                    "description": "Left out while they wait for an admin.",
                     "type": "string",
                     "enum": [
                         "member",
                         "approver",
                         "admin"
+                    ]
+                },
+                "status": {
+                    "description": "waiting: signed up, and an admin has to give them a role; invited: added by an admin, and has to choose\na password with a link; active: can sign in.",
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "invited",
+                        "active"
                     ]
                 }
             }
@@ -1391,15 +1571,6 @@
                 "session": {
                     "description": "The value of the switchyard_session cookie.",
                     "type": "string"
-                }
-            }
-        },
-        "SignInOptions": {
-            "type": "object",
-            "properties": {
-                "company_login": {
-                    "description": "Whether a company login is set up; if not, only the admin token works.",
-                    "type": "boolean"
                 }
             }
         },

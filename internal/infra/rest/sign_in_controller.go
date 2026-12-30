@@ -5,59 +5,42 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
-	"time"
 
 	"github.com/switchyard-hq/team-manager/internal/app/signin"
 	"github.com/switchyard-hq/team-manager/internal/domain/people"
 )
 
 const (
-	// SignInCallbackPath is where the company login sends the browser back
-	// to; it must be registered there, after the public URL.
-	SignInCallbackPath = "/admin/v1/sign-in/callback"
-
 	// sessionCookie holds a person's session. Every service that serves part
 	// of the admin API reads it (contracts/http/team-manager-internal.v1.yaml).
 	sessionCookie     = "switchyard_session"
 	sessionCookiePath = "/admin/"
-	// attemptCookie holds a sign-in under way, for as long as one may take.
-	attemptCookie     = "switchyard_sign_in"
-	attemptCookiePath = "/admin/v1/sign-in"
-	attemptLifetime   = 10 * time.Minute
-	// attemptParts is how many secrets an attempt has; a dot joins them.
-	attemptParts = 3
 
-	// consolePath is the console's page, on the same origin. After a sign-in
-	// that failed, the sign_in parameter says why.
-	consolePath    = "/console/"
-	signInRefused  = consolePath + "?sign_in=refused"
-	signInFailed   = consolePath + "?sign_in=failed"
-	cacheControl   = "Cache-Control"
-	neverCached    = "no-store"
-	signInNotSetUp = "no company login is set up; use the admin token"
+	cacheControl = "Cache-Control"
+	neverCached  = "no-store"
+
+	signInRefused = "wrong email or password; after 10 wrong passwords an account is locked for 15 minutes"
 )
 
-// signInService signs people in and out; signin.Service is one.
+// signInService signs people up, in and out; signin.Service is one.
 type signInService interface {
 	sessionChecker
 
-	Begin(ctx context.Context) (signin.Attempt, string, error)
-	Complete(ctx context.Context, attempt signin.Attempt, state, code string) (signin.Session, error)
+	SignUp(ctx context.Context, email, password string) error
+	SignIn(ctx context.Context, email, password string) (signin.Session, error)
+	ChoosePassword(ctx context.Context, linkSecret, password string) error
 	End(ctx context.Context, token string) error
 }
 
 // SignInOptions shape the sign-in.
 type SignInOptions struct {
-	// CompanyLogin is whether a company login is set up.
-	CompanyLogin bool
 	// SecureCookies keeps the cookies off plain HTTP; off only when the
 	// public URL is http, for a stack on one's own computer.
 	SecureCookies bool
 }
 
-// SignInController signs people in to the console with their company
-// account, and tells the other services who a session belongs to.
+// SignInController signs people up for the console and in to it, and tells
+// the other services who a session belongs to.
 type SignInController struct {
 	service       signInService
 	signInOptions SignInOptions
@@ -95,79 +78,83 @@ func (c *SignInController) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, answer)
 }
 
-// options answers GET /admin/v1/sign-in/options.
+// signUp answers POST /admin/v1/sign-up.
 //
-//	@Summary	How one can sign in
-//	@Tags		sign-in
-//	@Produce	json
-//	@Success	200	{object}	signInOptionsResponse
-//	@Router		/admin/v1/sign-in/options [get]
-func (c *SignInController) options(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, signInOptionsResponse{CompanyLogin: c.signInOptions.CompanyLogin})
+//	@Summary		Ask for access to the console
+//	@Description	An admin has to let the person in before they can sign in. The answer is the same for an
+//	@Description	address that is already known, for which nothing changes.
+//	@Tags			sign-in
+//	@Accept			json
+//	@Param			request	body	credentialsRequest	true	"the email and a new password"
+//	@Success		202
+//	@Failure		400	{object}	errorBody	"invalid email or weak password"
+//	@Failure		403	{object}	errorBody	"sent by another site"
+//	@Failure		429	{object}	errorBody	"too many people are waiting for an admin"
+//	@Router			/admin/v1/sign-up [post]
+func (c *SignInController) signUp(w http.ResponseWriter, r *http.Request) {
+	var body credentialsRequest
+	if !c.fromThisSite(w, r) || !decodeAdminBody(w, r, &body) {
+		return
+	}
+	if err := c.service.SignUp(r.Context(), body.Email, body.Password); err != nil {
+		c.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
 
-// signIn answers GET /admin/v1/sign-in.
+// signIn answers POST /admin/v1/sign-in.
 //
-//	@Summary		Sign in with a company account
-//	@Description	For browsers: goes to the company login, which comes back to /admin/v1/sign-in/callback.
+//	@Summary		Sign in with an email and password
+//	@Description	Sets the session cookie, which every service behind /admin/ accepts.
 //	@Tags			sign-in
-//	@Success		302
-//	@Failure		404	{object}	errorBody	"no company login is set up"
-//	@Router			/admin/v1/sign-in [get]
+//	@Accept			json
+//	@Param			request	body	credentialsRequest	true	"the email and password"
+//	@Success		204
+//	@Failure		400	{object}	errorBody	"not a sign-in"
+//	@Failure		401	{object}	errorBody	"wrong_credentials: wrong email or password, or locked out"
+//	@Failure		403	{object}	errorBody	"waiting_for_admin: no admin has let them in; or sent by another site"
+//	@Router			/admin/v1/sign-in [post]
 func (c *SignInController) signIn(w http.ResponseWriter, r *http.Request) {
-	if !c.signInOptions.CompanyLogin {
-		writeError(w, http.StatusNotFound, codeNotFound, signInNotSetUp)
+	var body credentialsRequest
+	if !c.fromThisSite(w, r) || !decodeAdminBody(w, r, &body) {
 		return
 	}
-	attempt, signInURL, err := c.service.Begin(r.Context())
+	session, err := c.service.SignIn(r.Context(), body.Email, body.Password)
 	if err != nil {
-		c.log.ErrorContext(r.Context(), "sign-in failed", slog.Any("error", err))
-		c.redirect(w, r, signInFailed)
+		c.writeError(w, r, err)
 		return
 	}
-	// Lax, not Strict: the browser comes back from the company's site.
 	c.setCookie(w, &http.Cookie{ //nolint:gosec // setCookie sets HttpOnly and Secure
-		Name: attemptCookie, Value: strings.Join([]string{attempt.State, attempt.Nonce, attempt.Verifier}, "."),
-		Path: attemptCookiePath, MaxAge: int(attemptLifetime.Seconds()), SameSite: http.SameSiteLaxMode,
+		Name: sessionCookie, Value: session.Token, Path: sessionCookiePath,
+		Expires: session.ExpiresAt, SameSite: http.SameSiteStrictMode,
 	})
-	c.redirect(w, r, signInURL)
+	w.Header().Set(cacheControl, neverCached)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// callback answers GET /admin/v1/sign-in/callback.
+// choosePassword answers POST /admin/v1/password.
 //
-//	@Summary		Finish signing in
-//	@Description	The company login sends the browser here; it goes on to the console, signed in.
+//	@Summary		Choose a password with a link from an admin
+//	@Description	The link works once. Every session of the person ends.
 //	@Tags			sign-in
-//	@Param			state	query	string	false	"ties the answer to the browser that asked"
-//	@Param			code	query	string	false	"redeemed for who signed in"
-//	@Success		302
-//	@Failure		404	{object}	errorBody	"no company login is set up"
-//	@Router			/admin/v1/sign-in/callback [get]
-func (c *SignInController) callback(w http.ResponseWriter, r *http.Request) {
-	if !c.signInOptions.CompanyLogin {
-		writeError(w, http.StatusNotFound, codeNotFound, signInNotSetUp)
+//	@Accept			json
+//	@Param			request	body	choosePasswordRequest	true	"the link's secret and the new password"
+//	@Success		204
+//	@Failure		400	{object}	errorBody	"weak password"
+//	@Failure		403	{object}	errorBody	"sent by another site"
+//	@Failure		404	{object}	errorBody	"the link was used, replaced or has expired"
+//	@Router			/admin/v1/password [post]
+func (c *SignInController) choosePassword(w http.ResponseWriter, r *http.Request) {
+	var body choosePasswordRequest
+	if !c.fromThisSite(w, r) || !decodeAdminBody(w, r, &body) {
 		return
 	}
-	attempt := attemptOf(r)
-	c.setCookie(w, &http.Cookie{ //nolint:gosec // setCookie sets HttpOnly and Secure
-		Name: attemptCookie, Path: attemptCookiePath, MaxAge: -1, SameSite: http.SameSiteLaxMode,
-	})
-	query := r.URL.Query()
-	session, err := c.service.Complete(r.Context(), attempt, query.Get("state"), query.Get("code"))
-	switch {
-	case errors.Is(err, signin.ErrRefused):
-		c.log.WarnContext(r.Context(), "sign-in refused", slog.Any("error", err))
-		c.redirect(w, r, signInRefused)
-	case err != nil:
-		c.log.ErrorContext(r.Context(), "sign-in failed", slog.Any("error", err))
-		c.redirect(w, r, signInFailed)
-	default:
-		c.setCookie(w, &http.Cookie{ //nolint:gosec // setCookie sets HttpOnly and Secure
-			Name: sessionCookie, Value: session.Token, Path: sessionCookiePath,
-			Expires: session.ExpiresAt, SameSite: http.SameSiteStrictMode,
-		})
-		c.redirect(w, r, consolePath)
+	if err := c.service.ChoosePassword(r.Context(), body.Secret, body.Password); err != nil {
+		c.writeError(w, r, err)
+		return
 	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // signOut answers POST /admin/v1/sign-out.
@@ -178,8 +165,7 @@ func (c *SignInController) callback(w http.ResponseWriter, r *http.Request) {
 //	@Failure	403	{object}	errorBody	"sent by another site"
 //	@Router		/admin/v1/sign-out [post]
 func (c *SignInController) signOut(w http.ResponseWriter, r *http.Request) {
-	if err := c.adminAuth.crossSite.Check(r); err != nil {
-		writeError(w, http.StatusForbidden, codeForbidden, "requests from another site are refused")
+	if !c.fromThisSite(w, r) {
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
@@ -229,17 +215,35 @@ func toCheckedPerson(person *people.Person) *checkedPerson {
 	return &checkedPerson{ID: person.ID(), Email: person.Email(), Role: string(person.Role())}
 }
 
-// attemptOf reads the sign-in this browser has under way; zero if none.
-func attemptOf(r *http.Request) signin.Attempt {
-	cookie, err := r.Cookie(attemptCookie)
-	if err != nil {
-		return signin.Attempt{}
+// fromThisSite reports whether this site sent the request; if another did,
+// it has answered it.
+func (c *SignInController) fromThisSite(w http.ResponseWriter, r *http.Request) bool {
+	if err := c.adminAuth.crossSite.Check(r); err != nil {
+		writeError(w, http.StatusForbidden, codeForbidden, "requests from another site are refused")
+		return false
 	}
-	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != attemptParts {
-		return signin.Attempt{}
+	return true
+}
+
+// writeError maps a use-case error to its status; unknown errors are logged
+// and answered 500 without detail.
+func (c *SignInController) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, people.ErrInvalidEmail), errors.Is(err, people.ErrWeakPassword):
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+	case errors.Is(err, signin.ErrRefused):
+		c.log.WarnContext(r.Context(), "sign-in refused", slog.Any("error", err))
+		writeError(w, http.StatusUnauthorized, codeWrongCredentials, signInRefused)
+	case errors.Is(err, people.ErrWaiting):
+		writeError(w, http.StatusForbidden, codeWaitingForAdmin, "an admin has to let you in first")
+	case errors.Is(err, signin.ErrNoSuchLink), errors.Is(err, people.ErrLinkExpired):
+		writeError(w, http.StatusNotFound, codeNotFound, "this link was used or has expired; ask an admin for a new one")
+	case errors.Is(err, signin.ErrTooManyWaiting):
+		writeError(w, http.StatusTooManyRequests, codeTooManyAttempts, signin.ErrTooManyWaiting.Error())
+	default:
+		c.log.ErrorContext(r.Context(), "sign-in request failed", slog.Any("error", err))
+		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
 	}
-	return signin.Attempt{State: parts[0], Nonce: parts[1], Verifier: parts[2]}
 }
 
 // setCookie sets cookie out of scripts' reach.
@@ -247,11 +251,4 @@ func (c *SignInController) setCookie(w http.ResponseWriter, cookie *http.Cookie)
 	cookie.HttpOnly = true
 	cookie.Secure = c.signInOptions.SecureCookies
 	http.SetCookie(w, cookie)
-}
-
-// redirect sends the browser on; the answer may set cookies, so no cache
-// may keep it.
-func (*SignInController) redirect(w http.ResponseWriter, r *http.Request, location string) {
-	w.Header().Set(cacheControl, neverCached)
-	http.Redirect(w, r, location, http.StatusFound)
 }

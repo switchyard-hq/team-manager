@@ -24,11 +24,10 @@ import (
 // fakeSignIn answers with err, or signs an admin in.
 type fakeSignIn struct{ err error }
 
-func (f *fakeSignIn) Begin(context.Context) (signin.Attempt, string, error) {
-	return signin.Attempt{State: "s", Nonce: "n", Verifier: "v"}, "https://login.example.com/authorize", f.err
-}
+func (f *fakeSignIn) SignUp(context.Context, string, string) error         { return f.err }
+func (f *fakeSignIn) ChoosePassword(context.Context, string, string) error { return f.err }
 
-func (f *fakeSignIn) Complete(context.Context, signin.Attempt, string, string) (signin.Session, error) {
+func (f *fakeSignIn) SignIn(context.Context, string, string) (signin.Session, error) {
 	return signin.Session{Token: "session", ExpiresAt: time.Now().Add(time.Hour)}, f.err
 }
 
@@ -52,6 +51,10 @@ func (f fakePeople) ChangeRole(context.Context, string, string, string) (*people
 	return nil, f.err
 }
 
+func (f fakePeople) CreatePasswordLink(context.Context, string, string) (peopleadmin.PasswordLink, error) {
+	return peopleadmin.PasswordLink{}, f.err
+}
+
 func (f fakePeople) RemovePerson(context.Context, string, string) error { return f.err }
 func (f fakePeople) People(context.Context) ([]*people.Person, error)   { return nil, f.err }
 
@@ -69,40 +72,54 @@ func TestSignIn_CookiesAreSecureOnHTTPS(t *testing.T) {
 	t.Parallel()
 	for _, secure := range []bool{true, false} {
 		handler := newTeamManagerHandler(t, handlerOptions{
-			signIn: &fakeSignIn{}, signInOptions: SignInOptions{CompanyLogin: true, SecureCookies: secure},
+			signIn: &fakeSignIn{}, signInOptions: SignInOptions{SecureCookies: secure},
 		})
-		for _, path := range []string{"/admin/v1/sign-in", SignInCallbackPath} {
-			cookies := call(t, handler, "", http.MethodGet, path).Result().Cookies()
-			assert.NotEmpty(t, cookies)
-			for _, cookie := range cookies {
-				assert.True(t, cookie.HttpOnly, cookie.Name)
-				assert.Equal(t, secure, cookie.Secure, cookie.Name)
-			}
+		cookies := browse(t, handler, http.MethodPost, "/admin/v1/sign-in", `{}`).Result().Cookies()
+		assert.Len(t, cookies, 1)
+		for _, cookie := range cookies {
+			assert.True(t, cookie.HttpOnly)
+			assert.Equal(t, secure, cookie.Secure)
+			assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
 		}
 	}
 }
 
-func TestSignIn_OffWithoutACompanyLogin(t *testing.T) {
+func TestSignIn_ErrorStatuses(t *testing.T) {
 	t.Parallel()
-	handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{}})
-	options := call(t, handler, "", http.MethodGet, "/admin/v1/sign-in/options")
-	assert.JSONEq(t, `{"company_login":false}`, options.Body.String())
-	for _, path := range []string{"/admin/v1/sign-in", SignInCallbackPath} {
-		assert.Equal(t, http.StatusNotFound, call(t, handler, "", http.MethodGet, path).Code, path)
+	tests := map[string]struct {
+		err  error
+		want int
+		code string
+	}{
+		"bad email":        {people.ErrInvalidEmail, http.StatusBadRequest, codeInvalidRequest},
+		"weak password":    {people.ErrWeakPassword, http.StatusBadRequest, codeInvalidRequest},
+		"refused":          {signin.ErrRefused, http.StatusUnauthorized, codeWrongCredentials},
+		"waiting":          {people.ErrWaiting, http.StatusForbidden, codeWaitingForAdmin},
+		"no such link":     {signin.ErrNoSuchLink, http.StatusNotFound, codeNotFound},
+		"expired link":     {people.ErrLinkExpired, http.StatusNotFound, codeNotFound},
+		"too many waiting": {signin.ErrTooManyWaiting, http.StatusTooManyRequests, codeTooManyAttempts},
+		"unexpected":       {errDatabaseDown, http.StatusInternalServerError, codeInternal},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{err: tc.err}})
+			for _, path := range []string{"/admin/v1/sign-up", "/admin/v1/sign-in", "/admin/v1/password"} {
+				answer := browse(t, handler, http.MethodPost, path, `{}`)
+				assert.Equal(t, tc.want, answer.Code, path)
+				assert.Contains(t, answer.Body.String(), `"code":"`+tc.code+`"`, path)
+				assert.NotContains(t, answer.Body.String(), errDatabaseDown.Error())
+				assert.Empty(t, answer.Result().Cookies())
+				assert.Equal(t, http.StatusBadRequest, browse(t, handler, http.MethodPost, path, `nope`).Code, path)
+			}
+		})
 	}
 }
 
-func TestSignIn_FailuresGoBackToTheConsoleOrAnswer500(t *testing.T) {
+func TestSession_FailuresAnswer500(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
-	handler := newTeamManagerHandler(t, handlerOptions{
-		signIn: &fakeSignIn{err: errDatabaseDown}, signInOptions: SignInOptions{CompanyLogin: true}, logs: &logs,
-	})
-	for _, path := range []string{"/admin/v1/sign-in", SignInCallbackPath} {
-		answer := call(t, handler, "", http.MethodGet, path)
-		assert.Equal(t, http.StatusFound, answer.Code, path)
-		assert.Equal(t, signInFailed, answer.Header().Get("Location"), path)
-	}
+	handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{err: errDatabaseDown}, logs: &logs})
 	assert.Equal(t, http.StatusInternalServerError, browse(t, handler, http.MethodGet, "/admin/v1/me", "").Code)
 	assert.Equal(t, http.StatusInternalServerError, browse(t, handler, http.MethodPost, "/admin/v1/sign-out", "").Code)
 	check := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/internal/v1/session-check",
@@ -137,7 +154,10 @@ func TestPeopleController_ErrorStatuses(t *testing.T) {
 			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path, `{}`).Code)
 			assert.Equal(t, tc.want, browse(t, handler, http.MethodPatch, path+"/"+teamID, `{}`).Code)
 			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/remove", "").Code)
+			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/password-link", "").Code)
 			assert.Equal(t, http.StatusNotFound, browse(t, handler, http.MethodPost, path+"/nobody/remove", "").Code)
+			assert.Equal(t, http.StatusNotFound,
+				browse(t, handler, http.MethodPost, path+"/nobody/password-link", "").Code)
 			assert.Equal(t, http.StatusNotFound, browse(t, handler, http.MethodPatch, path+"/nobody", `{}`).Code)
 			assert.Equal(t, http.StatusBadRequest, browse(t, handler, http.MethodPost, path, `{"nope":1}`).Code)
 			assert.Equal(t, http.StatusBadRequest, browse(t, handler, http.MethodPatch, path+"/"+teamID, `nope`).Code)
