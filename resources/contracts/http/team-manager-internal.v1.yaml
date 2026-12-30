@@ -40,6 +40,45 @@ paths:
                       budget_micros: 50000000
         "401":
           $ref: "#/components/responses/InvalidServiceToken"
+  /internal/v1/session-check:
+    post:
+      operationId: checkSession
+      summary: Who a console session belongs to, for services that serve part of the admin API.
+      description: >-
+        People sign in with their company account at team-manager, which sets
+        the switchyard_session cookie. A service that gets this cookie sends
+        its value here on every request, and does not keep the answer, so
+        signing out, a new role or removing a person counts at once. A member
+        and an approver may read; only an admin may change anything. Before a
+        change, the service must also refuse a request another site sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionCheck"
+            example:
+              session: the-cookie-value
+      responses:
+        "200":
+          description: The person, or null when the session is unknown, has expired or was ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckedSession"
+              example:
+                person:
+                  id: 0194a0b2-7d2f-7e40-8a5c-2d3e4f5a6b7c
+                  email: sara@example.com
+                  role: admin
+        "400":
+          description: The body is not a session check.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/InvalidServiceToken"
 components:
   securitySchemes:
     serviceToken:
@@ -110,6 +149,35 @@ components:
           type: integer
           minimum: 0
           description: monthly budget in micro-dollars; 0 means none
+    SessionCheck:
+      type: object
+      required: [session]
+      additionalProperties: false
+      properties:
+        session:
+          type: string
+          description: the value of the switchyard_session cookie
+    CheckedSession:
+      type: object
+      required: [person]
+      additionalProperties: false
+      properties:
+        person:
+          type: object
+          nullable: true
+          description: null when nobody is signed in with this session
+          required: [id, email, role]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              format: uuid
+            email:
+              type: string
+              description: names the person in audit entries and logs
+            role:
+              type: string
+              enum: [member, approver, admin]
     ErrorResponse:
       type: object
       required: [error]

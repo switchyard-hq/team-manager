@@ -33,6 +33,56 @@ definitions:
           $ref: '#/definitions/APIKey'
         type: array
     type: object
+  AddPersonRequest:
+    properties:
+      email:
+        description: The address of their company account.
+        example: sara@example.com
+        type: string
+      role:
+        description: member and approver may look at everything; admin may also change
+          it.
+        enum:
+        - member
+        - approver
+        - admin
+        type: string
+    required:
+    - email
+    - role
+    type: object
+  ChangeRoleRequest:
+    properties:
+      role:
+        enum:
+        - member
+        - approver
+        - admin
+        type: string
+    required:
+    - role
+    type: object
+  CheckedPerson:
+    properties:
+      email:
+        type: string
+      id:
+        type: string
+      role:
+        enum:
+        - member
+        - approver
+        - admin
+        type: string
+    type: object
+  CheckedSession:
+    properties:
+      person:
+        allOf:
+        - $ref: '#/definitions/CheckedPerson'
+        description: Null when nobody is signed in with the session.
+        x-nullable: true
+    type: object
   CreateTeamRequest:
     properties:
       budget_micros:
@@ -85,7 +135,7 @@ definitions:
     properties:
       code:
         description: |-
-          invalid_request, unauthorized, too_many_attempts, invalid_service_token, not_found, conflict
+          invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict
           or internal_error.
         type: string
       message:
@@ -152,6 +202,61 @@ definitions:
         type: array
       generated_at:
         type: string
+    type: object
+  Me:
+    properties:
+      email:
+        description: The person's email; left out for the admin token.
+        example: sara@example.com
+        type: string
+      role:
+        enum:
+        - member
+        - approver
+        - admin
+        type: string
+    type: object
+  Person:
+    properties:
+      added_at:
+        type: string
+      email:
+        example: sara@example.com
+        type: string
+      has_signed_in:
+        description: Whether they have signed in at least once.
+        type: boolean
+      id:
+        example: 0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a
+        type: string
+      role:
+        enum:
+        - member
+        - approver
+        - admin
+        type: string
+    type: object
+  PersonList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Person'
+        type: array
+    type: object
+  SessionCheck:
+    properties:
+      session:
+        description: The value of the switchyard_session cookie.
+        type: string
+    required:
+    - session
+    type: object
+  SignInOptions:
+    properties:
+      company_login:
+        description: Whether a company login is set up; if not, only the admin token
+          works.
+        type: boolean
     type: object
   SnapshotTeam:
     properties:
@@ -250,7 +355,11 @@ paths:
           schema:
             $ref: '#/definitions/APIKey'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
           schema:
             $ref: '#/definitions/ErrorResponse'
         "404":
@@ -270,6 +379,242 @@ paths:
       summary: Revoke an API key
       tags:
       - admin
+  /admin/v1/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Me'
+        "401":
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Who is signed in
+      tags:
+      - sign-in
+  /admin/v1/people:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/PersonList'
+        "401":
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: List the people who may use the console
+      tags:
+      - people
+    post:
+      consumes:
+      - application/json
+      description: They sign in with the company account that has this email address.
+      parameters:
+      - description: the person
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/AddPersonRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/Person'
+        "400":
+          description: invalid email or role
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: email already added
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Let a person sign in
+      tags:
+      - people
+  /admin/v1/people/{id}:
+    patch:
+      consumes:
+      - application/json
+      description: It counts from their next request on.
+      parameters:
+      - description: person ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: the role
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ChangeRoleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Person'
+        "400":
+          description: invalid role
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such person
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: person is removed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Change a person's role
+      tags:
+      - people
+  /admin/v1/people/{id}/remove:
+    post:
+      parameters:
+      - description: person ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: no such person
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: person is already removed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: too many failed logins from this IP
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - AdminToken: []
+      summary: Take a person's access away and sign them out
+      tags:
+      - people
+  /admin/v1/sign-in:
+    get:
+      description: 'For browsers: goes to the company login, which comes back to /admin/v1/sign-in/callback.'
+      responses:
+        "302":
+          description: Found
+        "404":
+          description: no company login is set up
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Sign in with a company account
+      tags:
+      - sign-in
+  /admin/v1/sign-in/callback:
+    get:
+      description: The company login sends the browser here; it goes on to the console,
+        signed in.
+      parameters:
+      - description: ties the answer to the browser that asked
+        in: query
+        name: state
+        type: string
+      - description: redeemed for who signed in
+        in: query
+        name: code
+        type: string
+      responses:
+        "302":
+          description: Found
+        "404":
+          description: no company login is set up
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Finish signing in
+      tags:
+      - sign-in
+  /admin/v1/sign-in/options:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/SignInOptions'
+      summary: How one can sign in
+      tags:
+      - sign-in
+  /admin/v1/sign-out:
+    post:
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: sent by another site
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: End the session
+      tags:
+      - sign-in
   /admin/v1/teams:
     get:
       produces:
@@ -280,7 +625,7 @@ paths:
           schema:
             $ref: '#/definitions/TeamList'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
           schema:
             $ref: '#/definitions/ErrorResponse'
         "429":
@@ -314,7 +659,11 @@ paths:
           schema:
             $ref: '#/definitions/ErrorResponse'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
           schema:
             $ref: '#/definitions/ErrorResponse'
         "409":
@@ -346,7 +695,7 @@ paths:
           schema:
             $ref: '#/definitions/Team'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
           schema:
             $ref: '#/definitions/ErrorResponse'
         "404":
@@ -390,7 +739,11 @@ paths:
           schema:
             $ref: '#/definitions/ErrorResponse'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
           schema:
             $ref: '#/definitions/ErrorResponse'
         "404":
@@ -426,7 +779,11 @@ paths:
           schema:
             $ref: '#/definitions/Team'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
           schema:
             $ref: '#/definitions/ErrorResponse'
         "404":
@@ -462,7 +819,7 @@ paths:
           schema:
             $ref: '#/definitions/APIKeyList'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
           schema:
             $ref: '#/definitions/ErrorResponse'
         "404":
@@ -507,7 +864,11 @@ paths:
           schema:
             $ref: '#/definitions/ErrorResponse'
         "401":
-          description: missing or wrong admin token
+          description: not signed in, or wrong admin token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: only an admin may do this
           schema:
             $ref: '#/definitions/ErrorResponse'
         "404":
@@ -574,6 +935,38 @@ paths:
       summary: Every active API key with its team (internal)
       tags:
       - internal
+  /internal/v1/session-check:
+    post:
+      consumes:
+      - application/json
+      description: 'For other Switchyard services only: the edge never routes /internal/.'
+      parameters:
+      - description: the session
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/SessionCheck'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CheckedSession'
+        "400":
+          description: not a session check
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: missing or wrong service token
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - ServiceToken: []
+      summary: Who a console session belongs to (internal)
+      tags:
+      - internal
   /openapi.yaml:
     get:
       produces:
@@ -609,7 +1002,8 @@ paths:
       - health
 securityDefinitions:
   AdminToken:
-    description: '"Bearer " followed by the admin token.'
+    description: '"Bearer " and the admin token. The console sends its session cookie
+      instead.'
     in: header
     name: Authorization
     type: apiKey

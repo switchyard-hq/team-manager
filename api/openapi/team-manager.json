@@ -42,7 +42,13 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -61,6 +67,376 @@
                     },
                     "429": {
                         "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/me": {
+            "get": {
+                "security": [
+                    {
+                        "AdminToken": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "Who is signed in",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Me"
+                        }
+                    },
+                    "401": {
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/people": {
+            "get": {
+                "security": [
+                    {
+                        "AdminToken": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "people"
+                ],
+                "summary": "List the people who may use the console",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/PersonList"
+                        }
+                    },
+                    "401": {
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "AdminToken": []
+                    }
+                ],
+                "description": "They sign in with the company account that has this email address.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "people"
+                ],
+                "summary": "Let a person sign in",
+                "parameters": [
+                    {
+                        "description": "the person",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AddPersonRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/Person"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid email or role",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "email already added",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/people/{id}": {
+            "patch": {
+                "security": [
+                    {
+                        "AdminToken": []
+                    }
+                ],
+                "description": "It counts from their next request on.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "people"
+                ],
+                "summary": "Change a person's role",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "person ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "the role",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ChangeRoleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Person"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid role",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "no such person",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "person is removed",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/people/{id}/remove": {
+            "post": {
+                "security": [
+                    {
+                        "AdminToken": []
+                    }
+                ],
+                "tags": [
+                    "people"
+                ],
+                "summary": "Take a person's access away and sign them out",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "person ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "no such person",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "person is already removed",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "too many failed logins from this IP",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/sign-in": {
+            "get": {
+                "description": "For browsers: goes to the company login, which comes back to /admin/v1/sign-in/callback.",
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "Sign in with a company account",
+                "responses": {
+                    "302": {
+                        "description": "Found"
+                    },
+                    "404": {
+                        "description": "no company login is set up",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/sign-in/callback": {
+            "get": {
+                "description": "The company login sends the browser here; it goes on to the console, signed in.",
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "Finish signing in",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ties the answer to the browser that asked",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "redeemed for who signed in",
+                        "name": "code",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Found"
+                    },
+                    "404": {
+                        "description": "no company login is set up",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/sign-in/options": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "How one can sign in",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/SignInOptions"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/sign-out": {
+            "post": {
+                "tags": [
+                    "sign-in"
+                ],
+                "summary": "End the session",
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "sent by another site",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -90,7 +466,7 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -144,7 +520,13 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -195,7 +577,7 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -263,7 +645,13 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -320,7 +708,13 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -377,7 +771,7 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -445,7 +839,13 @@
                         }
                     },
                     "401": {
-                        "description": "missing or wrong admin token",
+                        "description": "not signed in, or wrong admin token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "only an admin may do this",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -532,6 +932,57 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/KeySnapshot"
+                        }
+                    },
+                    "401": {
+                        "description": "missing or wrong service token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/session-check": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
+                "description": "For other Switchyard services only: the edge never routes /internal/.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Who a console session belongs to (internal)",
+                "parameters": [
+                    {
+                        "description": "the session",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SessionCheck"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CheckedSession"
+                        }
+                    },
+                    "400": {
+                        "description": "not a session check",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     },
                     "401": {
@@ -643,6 +1094,78 @@
                 }
             }
         },
+        "AddPersonRequest": {
+            "type": "object",
+            "required": [
+                "email",
+                "role"
+            ],
+            "properties": {
+                "email": {
+                    "description": "The address of their company account.",
+                    "type": "string",
+                    "example": "sara@example.com"
+                },
+                "role": {
+                    "description": "member and approver may look at everything; admin may also change it.",
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "approver",
+                        "admin"
+                    ]
+                }
+            }
+        },
+        "ChangeRoleRequest": {
+            "type": "object",
+            "required": [
+                "role"
+            ],
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "approver",
+                        "admin"
+                    ]
+                }
+            }
+        },
+        "CheckedPerson": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "approver",
+                        "admin"
+                    ]
+                }
+            }
+        },
+        "CheckedSession": {
+            "type": "object",
+            "properties": {
+                "person": {
+                    "description": "Null when nobody is signed in with the session.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/CheckedPerson"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
         "CreateTeamRequest": {
             "type": "object",
             "required": [
@@ -707,7 +1230,7 @@
             "type": "object",
             "properties": {
                 "code": {
-                    "description": "invalid_request, unauthorized, too_many_attempts, invalid_service_token, not_found, conflict\nor internal_error.",
+                    "description": "invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict\nor internal_error.",
                     "type": "string"
                 },
                 "message": {
@@ -799,6 +1322,84 @@
                 },
                 "generated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "Me": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "description": "The person's email; left out for the admin token.",
+                    "type": "string",
+                    "example": "sara@example.com"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "approver",
+                        "admin"
+                    ]
+                }
+            }
+        },
+        "Person": {
+            "type": "object",
+            "properties": {
+                "added_at": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string",
+                    "example": "sara@example.com"
+                },
+                "has_signed_in": {
+                    "description": "Whether they have signed in at least once.",
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "approver",
+                        "admin"
+                    ]
+                }
+            }
+        },
+        "PersonList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Person"
+                    }
+                }
+            }
+        },
+        "SessionCheck": {
+            "type": "object",
+            "required": [
+                "session"
+            ],
+            "properties": {
+                "session": {
+                    "description": "The value of the switchyard_session cookie.",
+                    "type": "string"
+                }
+            }
+        },
+        "SignInOptions": {
+            "type": "object",
+            "properties": {
+                "company_login": {
+                    "description": "Whether a company login is set up; if not, only the admin token works.",
+                    "type": "boolean"
                 }
             }
         },
@@ -903,7 +1504,7 @@
     },
     "securityDefinitions": {
         "AdminToken": {
-            "description": "\"Bearer \" followed by the admin token.",
+            "description": "\"Bearer \" and the admin token. The console sends its session cookie instead.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

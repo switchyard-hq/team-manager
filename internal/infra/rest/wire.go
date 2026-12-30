@@ -5,6 +5,7 @@ import (
 
 	"github.com/switchyard-hq/team-manager/internal/app/keysnapshot"
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
+	"github.com/switchyard-hq/team-manager/internal/domain/people"
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
 )
 
@@ -83,6 +84,74 @@ type issuedKeyResponse struct {
 type keyList struct {
 	Data []keyResponse `json:"data"`
 } //	@name	APIKeyList
+
+// addPersonRequest lets a person sign in.
+type addPersonRequest struct {
+	// The address of their company account.
+	Email string `example:"sara@example.com" json:"email" validate:"required"`
+	// member and approver may look at everything; admin may also change it.
+	Role string `enums:"member,approver,admin" json:"role" validate:"required"`
+} //	@name	AddPersonRequest
+
+// changeRoleRequest gives a person another role.
+type changeRoleRequest struct {
+	Role string `enums:"member,approver,admin" json:"role" validate:"required"`
+} //	@name	ChangeRoleRequest
+
+// personResponse is a person who may use the console.
+type personResponse struct {
+	ID    string `example:"0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a" json:"id"`
+	Email string `example:"sara@example.com"                     json:"email"`
+	Role  string `enums:"member,approver,admin"                  json:"role"`
+	// Whether they have signed in at least once.
+	HasSignedIn bool      `json:"has_signed_in"`
+	AddedAt     time.Time `json:"added_at"`
+} //	@name	Person
+
+// personList is everyone who may use the console, by email.
+type personList struct {
+	Data []personResponse `json:"data"`
+} //	@name	PersonList
+
+// meResponse is the caller.
+type meResponse struct {
+	// The person's email; left out for the admin token.
+	Email string `example:"sara@example.com"    json:"email,omitempty"`
+	Role  string `enums:"member,approver,admin" json:"role"`
+} //	@name	Me
+
+// signInOptionsResponse says how one can sign in.
+type signInOptionsResponse struct {
+	// Whether a company login is set up; if not, only the admin token works.
+	CompanyLogin bool `json:"company_login"`
+} //	@name	SignInOptions
+
+// sessionCheckRequest asks who a session belongs to.
+type sessionCheckRequest struct {
+	// The value of the switchyard_session cookie.
+	Session string `json:"session" validate:"required"`
+} //	@name	SessionCheck
+
+// checkedSessionResponse answers a session check.
+type checkedSessionResponse struct {
+	// Null when nobody is signed in with the session.
+	Person *checkedPerson `extensions:"x-nullable" json:"person"`
+} //	@name	CheckedSession
+
+// checkedPerson is who a session belongs to.
+type checkedPerson struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Role  string `enums:"member,approver,admin" json:"role"`
+} //	@name	CheckedPerson
+
+func toPersonResponse(person *people.Person) personResponse {
+	state := person.State()
+	return personResponse{
+		ID: state.ID, Email: state.Email, Role: string(state.Role),
+		HasSignedIn: state.Account != people.CompanyAccount{}, AddedAt: state.AddedAt,
+	}
+}
 
 func (u updateTeamRequest) toChanges() (teamadmin.TeamChanges, error) {
 	changes := teamadmin.TeamChanges{BudgetMicros: u.BudgetMicros}

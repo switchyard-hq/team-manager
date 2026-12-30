@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/switchyard-hq/team-manager/internal/app/keysnapshot"
+	"github.com/switchyard-hq/team-manager/internal/app/signin"
 	"github.com/switchyard-hq/team-manager/internal/platform"
 )
 
@@ -61,11 +62,14 @@ func (o *observed) RequestFinished(_ context.Context, route, method string, stat
 // handlerOptions shape newTeamManagerHandler; the zero value is a healthy
 // service.
 type handlerOptions struct {
-	admin     adminService
-	snapshots snapshotReader
-	logs      *bytes.Buffer
-	observer  RequestObserver
-	tracing   Tracing
+	admin         adminService
+	snapshots     snapshotReader
+	people        peopleService
+	signIn        signInService
+	signInOptions SignInOptions
+	logs          *bytes.Buffer
+	observer      RequestObserver
+	tracing       Tracing
 }
 
 // newTeamManagerHandler is team-manager's whole HTTP handler over fakes.
@@ -77,11 +81,14 @@ func newTeamManagerHandler(t *testing.T, options handlerOptions) http.Handler {
 	if options.snapshots == nil {
 		options.snapshots = fakeSnapshots{}
 	}
+	if options.signIn == nil {
+		options.signIn = &fakeSignIn{err: signin.ErrNoSession}
+	}
 	if options.logs == nil {
 		options.logs = &bytes.Buffer{}
 	}
 	logger := slog.New(slog.NewJSONHandler(options.logs, nil))
-	adminAuth, err := NewAdminAuth(platform.Secret(testAdminToken), 0, &fakeAuditor{}, time.Now, logger)
+	adminAuth, err := NewAdminAuth(platform.Secret(testAdminToken), options.signIn, 0, &fakeAuditor{}, time.Now, logger)
 	require.NoError(t, err)
 	serviceAuth, err := NewServiceAuth(platform.Secret(testServiceToken))
 	require.NoError(t, err)
@@ -89,6 +96,8 @@ func newTeamManagerHandler(t *testing.T, options handlerOptions) http.Handler {
 		Health:      NewHealthController(platform.NewHealth(nil)),
 		Docs:        NewDocsController(),
 		Admin:       NewAdminController(options.admin, adminAuth, func() time.Time { return adminNow }, logger),
+		People:      NewPeopleController(options.people, adminAuth, logger),
+		SignIn:      NewSignInController(options.signIn, options.signInOptions, adminAuth, serviceAuth, logger),
 		KeySnapshot: NewKeySnapshotController(options.snapshots, serviceAuth, logger),
 		Requests:    options.observer,
 		Tracing:     options.tracing,
