@@ -23,6 +23,9 @@ var attempt = signin.Attempt{ //nolint:gochecknoglobals // a fixed attempt
 	State: "state", Nonce: "nonce", Verifier: "a-verifier-of-at-least-forty-three-characters",
 }
 
+// redirectURL is where the provider sends people back to.
+const redirectURL = "http://localhost:8080/callback"
+
 // newLogin is a login at a mock provider that can be switched off.
 func newLogin(t *testing.T) (login *Login, down *atomic.Bool) {
 	t.Helper()
@@ -36,12 +39,12 @@ func newLogin(t *testing.T) (login *Login, down *atomic.Bool) {
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	provider, err := mock.NewProvider(server.URL, server.URL)
+	provider, err := mock.NewProvider(server.URL, server.URL, redirectURL)
 	require.NoError(t, err)
 	handler = provider.Handler()
 	return New(Settings{
 		IssuerURL: server.URL, ClientID: mock.ClientID, ClientSecret: platform.Secret(mock.ClientSecret),
-		RedirectURL: "http://localhost:8080/callback",
+		RedirectURL: redirectURL,
 	}), down
 }
 

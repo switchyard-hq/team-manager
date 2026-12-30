@@ -32,8 +32,8 @@ var errUnexpectedArgs = errors.New("unexpected arguments")
 
 // options are the command line flags.
 type options struct {
-	port               int
-	issuer, browserURL string
+	port                            int
+	issuer, browserURL, redirectURL string
 }
 
 func main() {
@@ -58,7 +58,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	provider, err := companylogin.NewProvider(opts.issuer, opts.browserURL)
+	provider, err := companylogin.NewProvider(opts.issuer, opts.browserURL, opts.redirectURL)
 	if err != nil {
 		return fmt.Errorf("make the provider: %w", err)
 	}
@@ -79,6 +79,8 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 	flags.IntVar(&opts.port, "port", defaultPort, "the port to serve on")
 	flags.StringVar(&opts.issuer, "issuer", local, "the URL services reach it at, which names it")
 	flags.StringVar(&opts.browserURL, "browser-url", local, "the URL browsers reach it at")
+	flags.StringVar(&opts.redirectURL, "redirect-url", "http://localhost:8080/admin/v1/sign-in/callback",
+		"the one address it sends people back to")
 	if err := flags.Parse(args); err != nil {
 		return options{}, fmt.Errorf("parse flags: %w", err)
 	}

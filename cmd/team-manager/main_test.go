@@ -58,6 +58,8 @@ const (
 	requestTimeout = 10 * time.Second
 	// tick is how often an eventual check polls.
 	tick = 20 * time.Millisecond
+	// publicURL is where browsers reach the service under test.
+	publicURL = "http://127.0.0.1:" + testProfilePort
 	// testProfilePort must match server.port in configuration-test.yaml.
 	testProfilePort = "18081"
 	// testProfileKafkaPort must match kafka.brokers in configuration-test.yaml.
@@ -181,7 +183,7 @@ func startContainers() (func(), error) {
 func startCompanyLogin() (func(), error) {
 	server := httptest.NewUnstartedServer(nil)
 	companyLoginURL = "http://" + server.Listener.Addr().String()
-	provider, err := companylogin.NewProvider(companyLoginURL, companyLoginURL)
+	provider, err := companylogin.NewProvider(companyLoginURL, companyLoginURL, publicURL+"/admin/v1/sign-in/callback")
 	if err != nil {
 		return nil, fmt.Errorf("start the company login: %w", err)
 	}
@@ -206,7 +208,7 @@ func testEnv(name string) string {
 	case "SWITCHYARD_LOGIN_CLIENT_SECRET":
 		return companylogin.ClientSecret
 	case "SWITCHYARD_PUBLIC_URL":
-		return "http://127.0.0.1:" + testProfilePort
+		return publicURL
 	default:
 		return ""
 	}

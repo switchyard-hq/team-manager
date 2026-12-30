@@ -52,22 +52,25 @@ var signInPage = template.Must(template.New("sign-in").Parse(`<!doctype html>
 
 // Provider is the mock. Create one with NewProvider.
 type Provider struct {
-	issuer     string
-	browserURL string
-	signer     jose.Signer
-	keys       jose.JSONWebKeySet
-	mu         sync.Mutex
-	grants     map[string]grant // by code
+	issuer      string
+	browserURL  string
+	redirectURL string
+	signer      jose.Signer
+	keys        jose.JSONWebKeySet
+	mu          sync.Mutex
+	grants      map[string]grant // by code
 }
 
 // grant is a sign-in waiting for its code to be redeemed.
 type grant struct {
-	email, nonce, challenge, redirectURI string
+	email, nonce, challenge string
 }
 
 // NewProvider returns a mock named issuer, the URL services reach it at.
 // browserURL is where browsers do: the same, unless it runs in Docker.
-func NewProvider(issuer, browserURL string) (*Provider, error) {
+// redirectURL is the one address it sends people back to, as an app
+// registered with a real provider has.
+func NewProvider(issuer, browserURL, redirectURL string) (*Provider, error) {
 	key, err := rsa.GenerateKey(rand.Reader, keyBits)
 	if err != nil {
 		return nil, fmt.Errorf("make a signing key: %w", err)
@@ -78,7 +81,7 @@ func NewProvider(issuer, browserURL string) (*Provider, error) {
 		return nil, fmt.Errorf("make a signer: %w", err)
 	}
 	return &Provider{
-		issuer: issuer, browserURL: browserURL, signer: signer, grants: map[string]grant{},
+		issuer: issuer, browserURL: browserURL, redirectURL: redirectURL, signer: signer, grants: map[string]grant{},
 		keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
 			{Key: key.Public(), KeyID: keyID, Algorithm: string(jose.RS256), Use: "sig"},
 		}},
@@ -111,8 +114,7 @@ func (p *Provider) configuration(w http.ResponseWriter, _ *http.Request) {
 // sends the browser back with a code.
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	redirect, err := url.Parse(query.Get("redirect_uri"))
-	if err != nil || redirect.Host == "" || query.Get("client_id") != ClientID ||
+	if query.Get("redirect_uri") != p.redirectURL || query.Get("client_id") != ClientID ||
 		query.Get("response_type") != paramCode || query.Get("code_challenge_method") != "S256" {
 		http.Error(w, "not a sign-in request this mock knows", http.StatusBadRequest)
 		return
@@ -127,11 +129,10 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.grants[code] = grant{
 		email: email, nonce: query.Get("nonce"), challenge: query.Get("code_challenge"),
-		redirectURI: query.Get("redirect_uri"),
 	}
 	p.mu.Unlock()
-	redirect.RawQuery = url.Values{paramCode: {code}, "state": {query.Get("state")}}.Encode()
-	http.Redirect(w, r, redirect.String(), http.StatusFound) //nolint:gosec // a mock: any app may use it
+	back := url.Values{paramCode: {code}, "state": {query.Get("state")}}
+	http.Redirect(w, r, p.redirectURL+"?"+back.Encode(), http.StatusFound)
 }
 
 // token redeems a code, once, for an ID token.
@@ -151,7 +152,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	delete(p.grants, code)
 	p.mu.Unlock()
 	challenge := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
-	if !known || granted.redirectURI != r.PostFormValue("redirect_uri") ||
+	if !known || r.PostFormValue("redirect_uri") != p.redirectURL ||
 		granted.challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 		return
