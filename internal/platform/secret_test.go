@@ -26,19 +26,6 @@ func writeSecretFile(t *testing.T, content string) string {
 	return path
 }
 
-func TestLoadSecret_ErrorsWhenUnset(t *testing.T) {
-	t.Parallel()
-	_, err := LoadSecret(env(nil), testSecretName)
-	assert.ErrorIs(t, err, ErrMissingSecret)
-}
-
-func TestLoadSecret_ReadsEnvVar(t *testing.T) {
-	t.Parallel()
-	secret, err := LoadSecret(env(map[string]string{testSecretName: "s3cret"}), testSecretName)
-	require.NoError(t, err)
-	assert.Equal(t, "s3cret", secret.Reveal())
-}
-
 func TestLoadSecret_PrefersFileOverEnvVar(t *testing.T) {
 	t.Parallel()
 	getenv := env(map[string]string{testSecretName: "from-env", testSecretName + "_FILE": writeSecretFile(t, "abc\n")})

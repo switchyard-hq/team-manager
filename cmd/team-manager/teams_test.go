@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,14 +59,8 @@ func auditTrail(t *testing.T, pool *pgxpool.Pool, teamID string) []string {
 	rows, err := pool.Query(t.Context(),
 		"SELECT action FROM audit_events WHERE team_id = $1 ORDER BY id", teamID)
 	require.NoError(t, err)
-	defer rows.Close()
-	var actions []string
-	for rows.Next() {
-		var action string
-		require.NoError(t, rows.Scan(&action))
-		actions = append(actions, action)
-	}
-	require.NoError(t, rows.Err())
+	actions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
 	return actions
 }
 
@@ -98,6 +94,7 @@ func TestTeams_Lifecycle(t *testing.T) {
 	teamID := created.decoded(t)["id"].(string)
 
 	require.Equal(t, http.StatusOK, admin(t, http.MethodPatch, "/admin/v1/teams/"+teamID, `{"rps":50,"burst":100}`).code)
+	require.Equal(t, http.StatusOK, admin(t, http.MethodPatch, "/admin/v1/teams/"+teamID, `{"budget_micros":0}`).code)
 
 	issued := admin(t, http.MethodPost, "/admin/v1/teams/"+teamID+"/keys", `{"name":"ci"}`)
 	require.Equal(t, http.StatusCreated, issued.code, issued.body)
@@ -117,7 +114,7 @@ func TestTeams_Lifecycle(t *testing.T) {
 		"SELECT rate_limit_rps, rate_limit_burst, budget_micros, archived_at FROM teams WHERE id = $1", teamID).
 		Scan(&rps, &burst, &budget, &archivedAt))
 	assert.Equal(t, []int{50, 100}, []int{rps, burst})
-	assert.Equal(t, int64(300000000), budget, "a PATCH changes only the fields it names")
+	assert.Zero(t, budget, "no budget: a PATCH changes only the fields it names")
 	assert.NotNil(t, archivedAt)
 	var keyHash string
 	var revokedAt *time.Time
@@ -127,12 +124,12 @@ func TestTeams_Lifecycle(t *testing.T) {
 	assert.Equal(t, hex.EncodeToString(sum[:]), keyHash)
 	assert.NotNil(t, revokedAt)
 	assert.Equal(t,
-		[]string{"team.created", "team.limits_changed", "key.issued", "key.revoked", "team.archived"},
+		[]string{"team.created", "team.limits_changed", "team.budget_changed", "key.issued", "key.revoked", "team.archived"},
 		auditTrail(t, pool, teamID))
 
 	// Every change was published, keyed by the team, and the outbox is drained.
 	events := published(t, teamID,
-		"team.created", "team.limits_changed", "key.issued", "key.revoked", "team.archived")
+		"team.created", "team.limits_changed", "team.budget_changed", "key.issued", "key.revoked", "team.archived")
 	assert.Equal(t, slug, events["team.created"]["slug"])
 	assert.InDelta(t, 50, events["team.limits_changed"]["rps"], 0)
 	assert.Equal(t, keyID, events["key.issued"]["key_id"])
@@ -158,7 +155,10 @@ func TestTeams_ListAndReadBack(t *testing.T) {
 	team := admin(t, http.MethodGet, "/admin/v1/teams/"+teamID, "")
 	require.Equal(t, http.StatusOK, team.code)
 	assert.InDelta(t, 5, team.decoded(t)["rps"], 0)
-	assert.Contains(t, admin(t, http.MethodGet, "/admin/v1/teams", "").body, teamID)
+	newerID := createTeam(t, "Newer", `"rps":5,"burst":10`)
+	teams := admin(t, http.MethodGet, "/admin/v1/teams", "").body
+	require.Contains(t, teams, teamID)
+	assert.Greater(t, strings.Index(teams, newerID), strings.Index(teams, teamID), "in the order they were created")
 
 	keys := admin(t, http.MethodGet, "/admin/v1/teams/"+teamID+"/keys", "")
 	require.Equal(t, http.StatusOK, keys.code)
@@ -168,12 +168,16 @@ func TestTeams_ListAndReadBack(t *testing.T) {
 }
 
 // TestTeams_RefuseBadRequests: bad input, an unknown team, a taken slug and
-// a change to an archived team are refused with their own status.
+// a repeated archive or revoke are refused with their own status.
 func TestTeams_RefuseBadRequests(t *testing.T) {
 	t.Parallel()
 	teamID := createTeam(t, "Refusals", `"rps":5,"burst":10`)
 	slug := admin(t, http.MethodGet, "/admin/v1/teams/"+teamID, "").decoded(t)["slug"].(string)
+	revokedID, _ := issueKey(t, teamID, `{"name":"revoked"}`)
+	require.Equal(t, http.StatusOK, admin(t, http.MethodPost, "/admin/v1/keys/"+revokedID+"/revoke", "").code)
 	require.Equal(t, http.StatusOK, admin(t, http.MethodPost, "/admin/v1/teams/"+teamID+"/archive", "").code)
+
+	activeID := createTeam(t, "Active", `"rps":5,"burst":10`)
 
 	tests := map[string]struct {
 		method, path, body string
@@ -184,11 +188,17 @@ func TestTeams_RefuseBadRequests(t *testing.T) {
 		"unknown field": {http.MethodPost, "/admin/v1/teams", `{"slug":"ok-slug","extra":1}`, 400},
 		"rps no burst":  {http.MethodPatch, "/admin/v1/teams/" + uuid.NewString(), `{"rps":5}`, 400},
 		"bad expiry":    {http.MethodPost, "/admin/v1/teams/" + teamID + "/keys", `{"name":"a","expires_at":"soon"}`, 400},
-		"taken slug":    {http.MethodPost, "/admin/v1/teams", `{"slug":"` + slug + `","name":"x","rps":1,"burst":1}`, 409},
-		"unknown team":  {http.MethodGet, "/admin/v1/teams/" + uuid.NewString(), "", 404},
-		"not an id":     {http.MethodGet, "/admin/v1/teams/not-an-id", "", 404},
-		"archived":      {http.MethodPost, "/admin/v1/teams/" + teamID + "/keys", `{"name":"late"}`, 409},
-		"unknown key":   {http.MethodPost, "/admin/v1/keys/" + uuid.NewString() + "/revoke", "", 404},
+		"past expiry": {
+			http.MethodPost, "/admin/v1/teams/" + activeID + "/keys", `{"name":"a","expires_at":"2020-01-01T00:00:00Z"}`, 400,
+		},
+		"no changes":      {http.MethodPatch, "/admin/v1/teams/" + activeID, `{}`, 400},
+		"archived twice":  {http.MethodPost, "/admin/v1/teams/" + teamID + "/archive", "", 409},
+		"already revoked": {http.MethodPost, "/admin/v1/keys/" + revokedID + "/revoke", "", 409},
+		"taken slug":      {http.MethodPost, "/admin/v1/teams", `{"slug":"` + slug + `","name":"x","rps":1,"burst":1}`, 409},
+		"unknown team":    {http.MethodGet, "/admin/v1/teams/" + uuid.NewString(), "", 404},
+		"not an id":       {http.MethodGet, "/admin/v1/teams/not-an-id", "", 404},
+		"archived":        {http.MethodPost, "/admin/v1/teams/" + teamID + "/keys", `{"name":"late"}`, 409},
+		"unknown key":     {http.MethodPost, "/admin/v1/keys/" + uuid.NewString() + "/revoke", "", 404},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

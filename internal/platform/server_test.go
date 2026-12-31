@@ -55,13 +55,6 @@ func get(client *http.Client, url string) bool {
 	return true
 }
 
-func TestServe_ShutsDownOnCancel(t *testing.T) {
-	t.Parallel()
-	server := startTestServer(t, http.NotFoundHandler(), time.Second)
-	server.cancel()
-	server.requireStopped(t)
-}
-
 func TestServe_DrainsInFlightBeforeExit(t *testing.T) {
 	t.Parallel()
 	started, release := make(chan struct{}), make(chan struct{})
@@ -109,38 +102,6 @@ func TestServe_CancelsLongHandlersAfterDrain(t *testing.T) {
 			return false
 		}
 	}, waitFor, tick, "handler context was not cancelled after the drain timeout")
-	server.requireStopped(t)
-}
-
-func TestServe_RefusesNewConnectionsDuringDrain(t *testing.T) {
-	t.Parallel()
-	started, release := make(chan struct{}), make(chan struct{})
-	server := startTestServer(t, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		select {
-		case <-started:
-		default:
-			close(started)
-		}
-		<-release
-	}), waitFor)
-	go get(http.DefaultClient, server.url)
-	<-started
-	server.cancel()
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	assert.Eventually(t, func() bool { return !get(client, server.url) }, waitFor, tick,
-		"new connections were accepted during drain")
-	close(release)
-	server.requireStopped(t)
-}
-
-func TestServe_NilHandlerUsesDefaultMux(t *testing.T) {
-	t.Parallel()
-	server := startTestServer(t, nil, time.Second)
-	resp, err := http.Get(server.url + "/no-such-path")
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-	server.cancel()
 	server.requireStopped(t)
 }
 

@@ -25,7 +25,7 @@ func ListenAndServe(ctx context.Context, srv *http.Server, drainTimeout time.Dur
 
 // Serve serves srv on listener until ctx is done, then stops accepting,
 // gives in-flight requests drainTimeout, cancels the rest and closes. It owns
-// srv (sets BaseContext, wraps Handler; nil means DefaultServeMux).
+// srv: it sets BaseContext and wraps Handler, which must be set.
 func Serve(ctx context.Context, srv *http.Server, listener net.Listener, drainTimeout time.Duration) error {
 	baseCtx, cancelBase := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelBase()
@@ -33,9 +33,6 @@ func Serve(ctx context.Context, srv *http.Server, listener net.Listener, drainTi
 
 	var inflight sync.WaitGroup
 	next := srv.Handler
-	if next == nil {
-		next = http.DefaultServeMux
-	}
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inflight.Add(1)
 		defer inflight.Done()

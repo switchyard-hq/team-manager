@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
@@ -135,14 +136,8 @@ func auditOf(t *testing.T, pool *pgxpool.Pool, actor string) []string {
 	rows, err := pool.Query(t.Context(),
 		"SELECT action || coalesce(': ' || detail, '') FROM audit_events WHERE actor = $1 ORDER BY id", actor)
 	require.NoError(t, err)
-	defer rows.Close()
-	var actions []string
-	for rows.Next() {
-		var action string
-		require.NoError(t, rows.Scan(&action))
-		actions = append(actions, action)
-	}
-	require.NoError(t, rows.Err())
+	actions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
 	return actions
 }
 
