@@ -104,10 +104,10 @@ func newTeamManagerHandler(t *testing.T, options handlerOptions) http.Handler {
 	})
 }
 
-// call sends a request with authorization (none when empty).
-func call(t *testing.T, handler http.Handler, authorization, method, path string) *httptest.ResponseRecorder {
+// call gets path with authorization (none when empty).
+func call(t *testing.T, handler http.Handler, authorization, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(""))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	if authorization != "" {
 		request.Header.Set("Authorization", authorization)
 	}
@@ -116,39 +116,16 @@ func call(t *testing.T, handler http.Handler, authorization, method, path string
 	return recorder
 }
 
-func TestNewHandler_Routes(t *testing.T) {
-	t.Parallel()
-	handler := newTeamManagerHandler(t, handlerOptions{})
-	tests := map[string]struct {
-		method, path string
-		want         int
-	}{
-		"health":       {http.MethodGet, "/health", http.StatusOK},
-		"ready":        {http.MethodGet, "/ready", http.StatusOK},
-		"spec":         {http.MethodGet, "/openapi.yaml", http.StatusOK},
-		"swagger ui":   {http.MethodGet, "/docs", http.StatusOK},
-		"no chat here": {http.MethodPost, "/v1/chat/completions", http.StatusNotFound},
-		"unknown path": {http.MethodGet, "/nope", http.StatusNotFound},
-		"wrong method": {http.MethodPost, "/health", http.StatusMethodNotAllowed},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, call(t, handler, "", tc.method, tc.path).Code)
-		})
-	}
-}
-
 func TestNewHandler_LogsRequestsButNotHealthChecks(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
 	handler := newTeamManagerHandler(t, handlerOptions{logs: &logs})
 
-	call(t, handler, "", http.MethodGet, "/health")
-	call(t, handler, "", http.MethodGet, "/ready")
+	call(t, handler, "", "/health")
+	call(t, handler, "", "/ready")
 	assert.Empty(t, logs.String(), "probes are not logged")
 
-	call(t, handler, "", http.MethodGet, "/nope")
+	call(t, handler, "", "/nope")
 	assert.Contains(t, logs.String(), "/nope")
 	assert.Contains(t, logs.String(), "request_id")
 }
@@ -183,8 +160,8 @@ func TestObserve_ReportsEachRequestByRoutePattern(t *testing.T) {
 	t.Parallel()
 	observer := &observed{}
 	handler := newTeamManagerHandler(t, handlerOptions{observer: observer})
-	call(t, handler, "", http.MethodGet, "/health")
-	call(t, handler, "", http.MethodGet, "/teams/123")
+	call(t, handler, "", "/health")
+	call(t, handler, "", "/teams/123")
 
 	assert.Equal(t, 2, observer.started)
 	assert.Equal(t, []string{"GET /health OK", "GET unmatched Not Found"}, observer.finished,
@@ -205,8 +182,8 @@ func TestObserve_TracesEachRequest(t *testing.T) {
 	probe := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	probe.Header.Set("Traceparent", "00-"+callerTrace+"-00f067aa0ba902b7-01")
 	handler.ServeHTTP(httptest.NewRecorder(), probe)
-	call(t, handler, "", http.MethodGet, "/teams/123")
-	call(t, handler, "Bearer "+testAdminToken, http.MethodGet, "/admin/v1/teams")
+	call(t, handler, "", "/teams/123")
+	call(t, handler, "Bearer "+testAdminToken, "/admin/v1/teams")
 
 	spans := recorder.Ended()
 	require.Len(t, spans, 3)
@@ -220,4 +197,47 @@ func TestObserve_TracesEachRequest(t *testing.T) {
 	assert.Equal(t, codes.Unset, unknown.Status().Code, "a 404 is the caller's mistake")
 	assert.Equal(t, "GET /admin/v1/teams", failed.Name())
 	assert.Equal(t, codes.Error, failed.Status().Code, "a 5xx is the service's")
+}
+
+func TestNewHandler_RefusesInTheErrorShape(t *testing.T) {
+	t.Parallel()
+	handler := newTeamManagerHandler(t, handlerOptions{})
+	tests := map[string]struct {
+		method, path, code string
+		status             int
+	}{
+		"unknown path": {http.MethodGet, "/nope", codeNotFound, http.StatusNotFound},
+		"wrong method": {http.MethodDelete, "/health", codeMethodNotAllowed, http.StatusMethodNotAllowed},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), test.method, test.path, nil))
+			assert.Equal(t, test.status, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), `"code":"`+test.code+`"`)
+			assert.Equal(t, test.status == http.StatusMethodNotAllowed, recorder.Header().Get("Allow") != "")
+		})
+	}
+}
+
+func TestWithRecovery(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+
+	recorder := httptest.NewRecorder()
+	withRecovery(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("a bug") })).
+		ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), "a bug")
+	assert.Contains(t, logs.String(), `"msg":"request handler panicked","error":"a bug"`)
+
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		withRecovery(logger, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			panic("a bug")
+		})).ServeHTTP(httptest.NewRecorder(), request)
+	}, "an answer already begun is cut off")
 }

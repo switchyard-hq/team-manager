@@ -172,8 +172,7 @@ func (a *AdminAuth) checkSession(w http.ResponseWriter, r *http.Request) (caller
 		writeUnauthorized(w, "the session is over; sign in again")
 		return caller{}, false
 	case err != nil:
-		a.log.ErrorContext(r.Context(), "session check failed", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+		writeInternalError(w, r, a.log, "session check failed", err)
 		return caller{}, false
 	}
 	if r.Method != http.MethodGet && !person.Role().CanChange() {

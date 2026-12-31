@@ -305,8 +305,7 @@ func (c *AdminController) writeError(w http.ResponseWriter, r *http.Request, err
 		errors.Is(err, tenancy.ErrAlreadyRevoked):
 		writeError(w, http.StatusConflict, codeConflict, err.Error())
 	default:
-		c.log.ErrorContext(r.Context(), "admin request failed", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+		writeInternalError(w, r, c.log, "admin request failed", err)
 	}
 }
 
@@ -328,6 +327,10 @@ func decodeAdminBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAdminBodyBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			writeError(w, http.StatusRequestEntityTooLarge, codeRequestTooLarge, "request body is too large")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, "request body is not valid JSON: "+err.Error())
 		return false
 	}

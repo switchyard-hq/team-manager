@@ -186,7 +186,6 @@ func (c *PeopleController) writeError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, peopleadmin.ErrEmailTaken), errors.Is(err, people.ErrRemoved):
 		writeError(w, http.StatusConflict, codeConflict, err.Error())
 	default:
-		c.log.ErrorContext(r.Context(), "people request failed", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+		writeInternalError(w, r, c.log, "people request failed", err)
 	}
 }

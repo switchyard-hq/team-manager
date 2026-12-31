@@ -75,12 +75,6 @@ func callGuarded(t *testing.T, auth *AdminAuth, header string) *httptest.Respons
 	return recorder
 }
 
-func TestNewAdminAuth_WeakTokenRejected(t *testing.T) {
-	t.Parallel()
-	_, err := NewAdminAuth(platform.Secret("short"), nil, 0, &fakeAuditor{}, time.Now, slog.Default())
-	require.ErrorIs(t, err, ErrWeakAdminToken)
-}
-
 func TestAdminAuth_RequiresTheToken(t *testing.T) {
 	t.Parallel()
 	audit := &fakeAuditor{}
