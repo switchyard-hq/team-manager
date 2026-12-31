@@ -1,23 +1,8 @@
 //go:build e2e
 
-// Package main_test is team-manager's end-to-end spec. It runs the real
-// Run, wired the way production wires it, against a real PostgreSQL and
-// Kafka (in containers). The operator and the gateway are played by the
-// tests: they call the admin API as the console does, read the tenancy
-// topic as a gateway does, and call the key-snapshot API as its key loader
-// does.
-//
-// TestMain mirrors main.go step by step: it starts the resources the
-// service needs, points the shipped test profile at them, starts the
-// service and waits until it is healthy, runs the scenarios, then shuts the
-// service down gracefully and closes the resources.
-//
-// main_test.go holds the harness and the startup scenarios (config, logs,
-// a clean stop). Every other file covers one use case end to end:
-// teams_test.go (teams, keys, their audit trail and events),
-// people_test.go (who may sign in, and what each role may do),
-// sign_in_test.go (signing up and in, passwords, sessions) and
-// key_snapshot_test.go (the internal API the gateways load keys from).
+// Package main_test is team-manager's end-to-end spec: the real Run over
+// PostgreSQL and Kafka in containers. This file holds the harness and the
+// startup scenarios; every other file covers the use case it is named after.
 package main_test
 
 import (

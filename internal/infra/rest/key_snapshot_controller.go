@@ -41,8 +41,7 @@ func NewKeySnapshotController(reader snapshotReader, auth *ServiceAuth, log *slo
 func (c *KeySnapshotController) keySnapshot(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := c.reader.Snapshot(r.Context())
 	if err != nil {
-		c.log.ErrorContext(r.Context(), "key snapshot request failed", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+		writeInternalError(w, r, c.log, "key snapshot request failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toKeySnapshotResponse(snapshot))

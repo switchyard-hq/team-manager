@@ -170,8 +170,7 @@ func (c *SignInController) signOut(w http.ResponseWriter, r *http.Request) {
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		if err := c.service.End(r.Context(), cookie.Value); err != nil {
-			c.log.ErrorContext(r.Context(), "sign-out failed", slog.Any("error", err))
-			writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+			writeInternalError(w, r, c.log, "sign-out failed", err)
 			return
 		}
 	}
@@ -201,8 +200,7 @@ func (c *SignInController) checkSession(w http.ResponseWriter, r *http.Request) 
 	}
 	person, err := c.service.Person(r.Context(), body.Session)
 	if err != nil && !errors.Is(err, signin.ErrNoSession) {
-		c.log.ErrorContext(r.Context(), "session check failed", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+		writeInternalError(w, r, c.log, "session check failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, checkedSessionResponse{Person: toCheckedPerson(person)})
@@ -241,8 +239,7 @@ func (c *SignInController) writeError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, signin.ErrTooManyWaiting):
 		writeError(w, http.StatusTooManyRequests, codeTooManyAttempts, signin.ErrTooManyWaiting.Error())
 	default:
-		c.log.ErrorContext(r.Context(), "sign-in request failed", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+		writeInternalError(w, r, c.log, "sign-in request failed", err)
 	}
 }
 

@@ -63,20 +63,10 @@ func main() {
 	stop()
 }
 
-// Run starts team-manager and serves until ctx is done, logging to
-// logOutput. args may hold -config <path>; without it the PROFILE env var
-// picks the file. getenv supplies secrets. The steps, in order:
-//
-//  1. Configuration, telemetry (traces and logs over OTLP, a metrics
-//     registry) and the logger. A configuration error is returned, not
-//     logged, because the logger is built from it.
-//  2. Resources: PostgreSQL (migrated when configured) and the Kafka
-//     producer, with the tenancy topic made sure of (openResources).
-//  3. Services, each given the resources it needs (newServices).
-//  4. The HTTP server; pprof on the debug port, when set.
-//  5. Background work (the outbox relay) starts beside the server.
-//  6. Serve, then shut down gracefully; stop the background work once
-//     requests have drained; close the resources.
+// Run starts team-manager and serves until ctx is done, then drains: requests
+// finish first, background work stops next, resources close last. args may
+// hold -config <path>, else PROFILE picks the file; getenv supplies secrets.
+// A configuration error is returned, not logged: the logger is built from it.
 func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(string) string) error {
 	settings, err := loadConfiguration(args, getenv)
 	if err != nil {
@@ -269,10 +259,8 @@ func (s services) controllers(health *platform.Health) rest.Controllers {
 	}
 }
 
-// startBackground starts the outbox relay beside the server and returns a
-// function that stops it and waits. It gets a context of its own, so the
-// events of changes made while requests drain after ctx ends are still
-// published.
+// startBackground starts the outbox relay and returns a function that stops
+// it. It outlives ctx, so changes made while requests drain are published.
 func (s services) startBackground(ctx context.Context) (stop func()) {
 	backgroundCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var workers sync.WaitGroup
@@ -343,9 +331,9 @@ func newServer(settings serverConfiguration, handler http.Handler) *http.Server 
 }
 
 // serve runs server until ctx is done, then shuts down gracefully: /ready
-// turns 503 and the server keeps serving for the shutdown delay, so load
-// balancers stop sending traffic first; then in-flight requests get the
-// drain timeout to finish.
+// turns 503 for the shutdown delay, so load balancers send no more, and then
+// requests in flight get the drain timeout. The two must fit in the
+// platform's grace period (30s on Kubernetes by default).
 func serve(ctx context.Context, server *http.Server, health *platform.Health, settings serverConfiguration) error {
 	serving, stopServing := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopServing()

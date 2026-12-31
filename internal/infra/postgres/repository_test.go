@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/switchyard-hq/team-manager/internal/app/keysnapshot"
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
 	"github.com/switchyard-hq/team-manager/internal/platform"
@@ -49,14 +49,8 @@ func auditActions(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
 	rows, err := pool.Query(t.Context(), "SELECT actor || ':' || action FROM audit_events ORDER BY id")
 	require.NoError(t, err)
-	defer rows.Close()
-	var actions []string
-	for rows.Next() {
-		var action string
-		require.NoError(t, rows.Scan(&action))
-		actions = append(actions, action)
-	}
-	require.NoError(t, rows.Err())
+	actions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
 	return actions
 }
 
@@ -120,43 +114,6 @@ func TestOpenPostgres_UnreachableServer(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestRepository_RecordAuthFailure(t *testing.T) {
-	t.Parallel()
-	pool := newPool(t)
-	require.NoError(t, NewRepository(pool).RecordAuthFailure(t.Context(), "203.0.113.7", testNow))
-	assert.Equal(t, []string{"203.0.113.7:admin.auth_failed"}, auditActions(t, pool))
-}
-
-func TestRepository_AddAndLoadTeams(t *testing.T) {
-	t.Parallel()
-	pool := newPool(t)
-	repo := NewRepository(pool)
-	first, second := newTeam(t, "alpha"), newTeam(t, "bravo")
-	require.NoError(t, repo.AddTeam(t.Context(), first, "admin"))
-	require.NoError(t, repo.AddTeam(t.Context(), second, "admin"))
-
-	loaded, err := repo.Team(t.Context(), first.ID())
-	require.NoError(t, err)
-	assert.Equal(t, first.State(), loaded.State())
-
-	teams, err := repo.Teams(t.Context())
-	require.NoError(t, err)
-	require.Len(t, teams, 2)
-	assert.ElementsMatch(t, []string{"alpha", "bravo"}, []string{teams[0].Slug(), teams[1].Slug()})
-	assert.Equal(t, []string{"admin:team.created", "admin:team.created"}, auditActions(t, pool))
-}
-
-func TestRepository_DuplicateSlugIsTaken(t *testing.T) {
-	t.Parallel()
-	pool := newPool(t)
-	repo := NewRepository(pool)
-	require.NoError(t, repo.AddTeam(t.Context(), newTeam(t, "alpha"), "admin"))
-
-	err := repo.AddTeam(t.Context(), newTeam(t, "alpha"), "admin")
-	require.ErrorIs(t, err, teamadmin.ErrSlugTaken)
-	assert.Len(t, auditActions(t, pool), 1, "the failed write saved nothing")
-}
-
 func TestRepository_MissingRowsAreNotFound(t *testing.T) {
 	t.Parallel()
 	repo := NewRepository(newPool(t))
@@ -199,28 +156,6 @@ func TestRepository_UpdateTeamSavesOnlyOnSuccess(t *testing.T) {
 	assert.Equal(t, []string{"admin:team.created", "ops:team.limits_changed", "ops:team.archived"}, auditActions(t, pool))
 }
 
-func TestRepository_KeysRoundTrip(t *testing.T) {
-	t.Parallel()
-	pool := newPool(t)
-	repo := NewRepository(pool)
-	team := newTeam(t, "alpha")
-	require.NoError(t, repo.AddTeam(t.Context(), team, "admin"))
-	key := newKey(t, team.ID(), testNow.Add(24*time.Hour))
-	require.NoError(t, repo.AddKey(t.Context(), key, "admin"))
-
-	revoked, err := repo.UpdateKey(t.Context(), key.ID(), "admin", func(key *tenancy.APIKey) error {
-		return key.Revoke(testNow)
-	})
-	require.NoError(t, err)
-	assert.Equal(t, testNow, revoked.RevokedAt())
-
-	keys, err := repo.Keys(t.Context(), team.ID())
-	require.NoError(t, err)
-	require.Len(t, keys, 1)
-	assert.Equal(t, revoked.State(), keys[0].State())
-	assert.Equal(t, []string{"admin:team.created", "admin:key.issued", "admin:key.revoked"}, auditActions(t, pool))
-}
-
 func TestRepository_ConcurrentUpdatesDoNotLoseWrites(t *testing.T) {
 	t.Parallel()
 	repo := NewRepository(newPool(t))
@@ -248,35 +183,24 @@ func TestRepository_ConcurrentUpdatesDoNotLoseWrites(t *testing.T) {
 	assert.Equal(t, int64(1_000+writers), loaded.BudgetMicros(), "row locks serialise the updates")
 }
 
-func TestRepository_CredentialsAreOnlyActiveKeys(t *testing.T) {
+// TestRepository_ExpiredKeysAreNotCredentials: the API issues no expired
+// key, so only the database clock can make one.
+func TestRepository_ExpiredKeysAreNotCredentials(t *testing.T) {
 	t.Parallel()
 	repo := NewRepository(newPool(t))
-	ctx := t.Context()
-	active, archived := newTeam(t, "active"), newTeam(t, "archived")
-	require.NoError(t, repo.AddTeam(ctx, active, "admin"))
-	require.NoError(t, repo.AddTeam(ctx, archived, "admin"))
-
-	valid := newKey(t, active.ID(), time.Time{})
-	revoked := newKey(t, active.ID(), time.Time{})
-	ofArchived := newKey(t, archived.ID(), time.Time{})
-	expired := tenancy.RehydrateKey(tenancy.KeyState{ // expired by the database clock
-		ID: uuid.NewString(), TeamID: active.ID(), Name: "old", Hash: tenancy.HashKey("sk-sy-old"),
+	team := newTeam(t, "alpha")
+	require.NoError(t, repo.AddTeam(t.Context(), team, "admin"))
+	valid := newKey(t, team.ID(), time.Time{})
+	expired := tenancy.RehydrateKey(tenancy.KeyState{
+		ID: uuid.NewString(), TeamID: team.ID(), Name: "old", Hash: tenancy.HashKey("sk-sy-old"),
 		Prefix: "sk-sy-old", CreatedAt: time.Now().Add(-2 * time.Hour), ExpiresAt: time.Now().Add(-time.Hour),
 	})
-	for _, key := range []*tenancy.APIKey{valid, revoked, ofArchived, expired} {
-		require.NoError(t, repo.AddKey(ctx, key, "admin"))
-	}
-	_, err := repo.UpdateKey(ctx, revoked.ID(), "admin", func(key *tenancy.APIKey) error { return key.Revoke(testNow) })
-	require.NoError(t, err)
-	_, err = repo.UpdateTeam(ctx, archived.ID(), "admin", func(team *tenancy.Team) error { return team.Archive(testNow) })
-	require.NoError(t, err)
+	require.NoError(t, repo.AddKey(t.Context(), valid, "admin"))
+	require.NoError(t, repo.AddKey(t.Context(), expired, "admin"))
 
-	credentials, err := repo.Credentials(ctx)
+	credentials, err := repo.Credentials(t.Context())
+
 	require.NoError(t, err)
-	assert.Equal(t, []keysnapshot.Credential{{
-		KeyID: valid.ID(), KeyHash: valid.Hash(),
-		Team: keysnapshot.Team{
-			ID: active.ID(), Slug: "active", Limits: tenancy.Limits{RPS: 20, Burst: 40}, BudgetMicros: 1_000,
-		},
-	}}, credentials)
+	require.Len(t, credentials, 1)
+	assert.Equal(t, valid.ID(), credentials[0].KeyID)
 }

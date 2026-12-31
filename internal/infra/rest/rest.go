@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 
 	"github.com/switchyard-hq/team-manager/internal/platform"
 )
@@ -67,7 +68,8 @@ func NewHandler(logger *slog.Logger, controllers Controllers) http.Handler {
 			quiet = append(quiet, entry.Path)
 		}
 	}
-	return observe(controllers.Requests, controllers.Tracing, withRequestID(platform.AccessLog(logger, quiet...)(mux)))
+	handler := withRecovery(logger, withJSONRefusals(mux))
+	return observe(controllers.Requests, controllers.Tracing, withRequestID(platform.AccessLog(logger, quiet...)(handler)))
 }
 
 // routes is the routing table; a nil controller leaves its routes out.
@@ -143,3 +145,58 @@ func withRequestID(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// withRecovery logs a handler's panic and answers 500, so the request is still
+// counted and traced. An answer already begun is cut off instead.
+func withRecovery(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder := &statusWriter{ResponseWriter: w}
+		defer func() {
+			if cause := recover(); cause != nil {
+				answerPanic(logger, recorder, r, cause)
+			}
+		}()
+		next.ServeHTTP(recorder, r)
+	})
+}
+
+func answerPanic(logger *slog.Logger, w *statusWriter, r *http.Request, cause any) {
+	logger.ErrorContext(r.Context(), "request handler panicked",
+		slog.Any("error", cause), slog.String("stack", string(debug.Stack())))
+	if w.status != 0 {
+		panic(http.ErrAbortHandler)
+	}
+	writeError(w, http.StatusInternalServerError, codeInternal, "internal error")
+}
+
+// withJSONRefusals answers what no route serves, 404 or 405, in the shape of
+// every other error; the mux alone answers in plain text.
+func withJSONRefusals(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refuse, pattern := mux.Handler(r)
+		if pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		refusal := &statusOnly{ResponseWriter: w}
+		refuse.ServeHTTP(refusal, r) // sets Allow on a 405
+		if refusal.status == http.StatusMethodNotAllowed {
+			writeError(w, refusal.status, codeMethodNotAllowed, "this path does not take "+r.Method)
+			return
+		}
+		writeError(w, http.StatusNotFound, codeNotFound, "no such path")
+	})
+}
+
+// statusOnly keeps an answer's status and headers, and drops its body.
+type statusOnly struct {
+	http.ResponseWriter
+
+	status int
+}
+
+// WriteHeader keeps the status for the caller to send.
+func (s *statusOnly) WriteHeader(status int) { s.status = status }
+
+// Write drops the body.
+func (s *statusOnly) Write(body []byte) (int, error) { return len(body), nil }
