@@ -200,11 +200,11 @@ func TestTeams_RefuseBadRequests(t *testing.T) {
 		"archived":        {http.MethodPost, "/admin/v1/teams/" + teamID + "/keys", `{"name":"late"}`, 409},
 		"unknown key":     {http.MethodPost, "/admin/v1/keys/" + uuid.NewString() + "/revoke", "", 404},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := admin(t, tc.method, tc.path, tc.body)
-			assert.Equal(t, tc.want, got.code, got.body)
+			got := admin(t, testCase.method, testCase.path, testCase.body)
+			assert.Equal(t, testCase.want, got.code, got.body)
 		})
 	}
 }

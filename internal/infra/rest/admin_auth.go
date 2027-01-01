@@ -33,8 +33,8 @@ type callerKey struct{}
 
 // callerOf returns who sent the request; the guard has put them in ctx.
 func callerOf(ctx context.Context) caller {
-	who, _ := ctx.Value(callerKey{}).(caller)
-	return who
+	sender, _ := ctx.Value(callerKey{}).(caller)
+	return sender
 }
 
 // name is what the audit log calls the caller.
@@ -84,15 +84,15 @@ func NewAdminAuth(
 // and tells next who the caller is.
 func (a *AdminAuth) guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var who caller
+		var sender caller
 		var allowed bool
 		if r.Header.Get("Authorization") != "" {
 			allowed = a.adminToken.Check(writeError, w, r)
 		} else {
-			who, allowed = a.checkSession(w, r)
+			sender, allowed = a.checkSession(w, r)
 		}
 		if allowed {
-			next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, who)))
+			next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, sender)))
 		}
 	}
 }

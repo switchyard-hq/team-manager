@@ -318,13 +318,13 @@ func TestSessionCheck_ResponseMatchesTheContract(t *testing.T) {
 		"not a check":      {notACheck, "ErrorResponse", http.StatusBadRequest},
 		"no service token": {send(t, "", http.MethodPost, address, `{}`), "ErrorResponse", http.StatusUnauthorized},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.status, tc.answer.code, tc.answer.body)
-			body, err := jsonschema.UnmarshalJSON(strings.NewReader(tc.answer.body))
+			require.Equal(t, testCase.status, testCase.answer.code, testCase.answer.body)
+			body, err := jsonschema.UnmarshalJSON(strings.NewReader(testCase.answer.body))
 			require.NoError(t, err)
-			assert.NoError(t, contractSchema(t, tc.schema).Validate(body), tc.answer.body)
+			assert.NoError(t, contractSchema(t, testCase.schema).Validate(body), testCase.answer.body)
 		})
 	}
 }

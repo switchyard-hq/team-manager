@@ -71,10 +71,10 @@ func NewSignInController(
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
 //	@Router		/admin/v1/me [get]
 func (c *SignInController) currentPerson(w http.ResponseWriter, r *http.Request) {
-	who := callerOf(r.Context())
-	answer := meResponse{Role: string(who.role())}
-	if who.person != nil {
-		answer.Email = who.person.Email()
+	sender := callerOf(r.Context())
+	answer := meResponse{Role: string(sender.role())}
+	if sender.person != nil {
+		answer.Email = sender.person.Email()
 	}
 	w.Header().Set(cacheControl, neverCached)
 	httpapi.WriteJSON(w, http.StatusOK, answer)

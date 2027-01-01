@@ -55,13 +55,13 @@ func TestNewTeam_Validation(t *testing.T) {
 			[]error{ErrMissingID, ErrInvalidSlug, ErrInvalidName, ErrInvalidRate, ErrInvalidBudget},
 		},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			team, err := NewTeam(tc.id, tc.slug, tc.name, tc.limits, tc.budget, testNow)
+			team, err := NewTeam(testCase.id, testCase.slug, testCase.name, testCase.limits, testCase.budget, testNow)
 			require.Error(t, err)
 			assert.Nil(t, team)
-			for _, want := range tc.want {
+			for _, want := range testCase.want {
 				assert.ErrorIs(t, err, want)
 			}
 		})

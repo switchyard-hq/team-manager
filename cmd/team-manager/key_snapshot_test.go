@@ -138,14 +138,14 @@ func TestKeySnapshot_ResponseMatchesTheContract(t *testing.T) {
 		"snapshot": {testServiceToken, "KeySnapshot", http.StatusOK},
 		"no token": {"", "ErrorResponse", http.StatusUnauthorized},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answer := get(t, tc.token, serviceURL+"/internal/v1/key-snapshot")
-			require.Equal(t, tc.status, answer.code, answer.body)
+			answer := get(t, testCase.token, serviceURL+"/internal/v1/key-snapshot")
+			require.Equal(t, testCase.status, answer.code, answer.body)
 			body, err := jsonschema.UnmarshalJSON(strings.NewReader(answer.body))
 			require.NoError(t, err)
-			assert.NoError(t, contractSchema(t, tc.schema).Validate(body), answer.body)
+			assert.NoError(t, contractSchema(t, testCase.schema).Validate(body), answer.body)
 		})
 	}
 }

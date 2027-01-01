@@ -424,10 +424,10 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 		"stray argument":  {args: append(configFile(valid), "extra"), wantErr: "unexpected arguments"},
 		"profile default": {args: nil, wantErr: "resources/config/configuration-local.yaml"},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			getenv := tc.getenv
+			getenv := testCase.getenv
 			if getenv == nil {
 				getenv = testEnv
 			}
@@ -435,8 +435,8 @@ func TestE2E_RejectsBadConfig(t *testing.T) {
 			// the timeout turns that into a failure, not a hang.
 			ctx, cancel := context.WithTimeout(t.Context(), waitFor)
 			defer cancel()
-			err := main.Run(ctx, io.Discard, tc.args, getenv)
-			require.ErrorContains(t, err, tc.wantErr)
+			err := main.Run(ctx, io.Discard, testCase.args, getenv)
+			require.ErrorContains(t, err, testCase.wantErr)
 		})
 	}
 }

@@ -101,14 +101,14 @@ func TestSignIn_ErrorStatuses(t *testing.T) {
 		"too many waiting": {signin.ErrTooManyWaiting, http.StatusTooManyRequests, httpapi.CodeTooManyAttempts},
 		"unexpected":       {errDatabaseDown, http.StatusInternalServerError, httpapi.CodeInternal},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{err: tc.err}})
+			handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{err: testCase.err}})
 			for _, path := range []string{"/admin/v1/sign-up", "/admin/v1/sign-in", "/admin/v1/password"} {
 				answer := browse(t, handler, http.MethodPost, path, `{}`)
-				assert.Equal(t, tc.want, answer.Code, path)
-				assert.Contains(t, answer.Body.String(), `"code":"`+tc.code+`"`, path)
+				assert.Equal(t, testCase.want, answer.Code, path)
+				assert.Contains(t, answer.Body.String(), `"code":"`+testCase.code+`"`, path)
 				assert.NotContains(t, answer.Body.String(), errDatabaseDown.Error())
 				assert.Empty(t, answer.Result().Cookies())
 				assert.Equal(t, http.StatusBadRequest, browse(t, handler, http.MethodPost, path, `nope`).Code, path)
@@ -146,16 +146,16 @@ func TestPeopleController_ErrorStatuses(t *testing.T) {
 		"removed":    {people.ErrRemoved, http.StatusConflict},
 		"unexpected": {errors.New("disk full"), http.StatusInternalServerError},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			handler := newTeamManagerHandler(t, handlerOptions{people: fakePeople{tc.err}, signIn: &fakeSignIn{}})
+			handler := newTeamManagerHandler(t, handlerOptions{people: fakePeople{testCase.err}, signIn: &fakeSignIn{}})
 			path := "/admin/v1/people"
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodGet, path, "").Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path, `{}`).Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPatch, path+"/"+teamID, `{}`).Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/remove", "").Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/password-link", "").Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodGet, path, "").Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPost, path, `{}`).Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPatch, path+"/"+teamID, `{}`).Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/remove", "").Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/password-link", "").Code)
 			assert.Equal(t, http.StatusNotFound, browse(t, handler, http.MethodPost, path+"/nobody/remove", "").Code)
 			assert.Equal(t, http.StatusNotFound,
 				browse(t, handler, http.MethodPost, path+"/nobody/password-link", "").Code)
