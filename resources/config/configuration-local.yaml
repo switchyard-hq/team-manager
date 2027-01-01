@@ -1,4 +1,4 @@
-# team-manager in the local stack (the umbrella repo's deploy/compose.yaml).
+# team-manager in the local stack (the switchyard-platform repo's deploy/compose.yaml).
 # Secrets come from the env vars named *_env, never from this file.
 service:
   name: team-manager

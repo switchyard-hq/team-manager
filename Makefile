@@ -19,7 +19,7 @@ SQLC_IMAGE ?= sqlc/sqlc:1.30.0
 # Packages with integration tests (//go:build integration).
 INTEGRATION_PKGS = $(sort $(dir $(shell grep -rl --include='*_test.go' '^//go:build integration' internal)))
 # The canonical contracts this service's copies must match.
-CONTRACTS_URL ?= https://raw.githubusercontent.com/switchyard-hq/switchyard/main/contracts
+CONTRACTS_URL ?= https://raw.githubusercontent.com/switchyard-hq/switchyard-platform/main/contracts
 CONTRACTS      = events/tenancy-event.v1.json http/team-manager-internal.v1.yaml
 
 .PHONY: help all fmt tidy docs generate lint build docker check-contracts \
@@ -52,12 +52,12 @@ generate: ## Generate internal/infra/postgres/queries from resources/database (s
 lint: ## Run every linter, test files included.
 	golangci-lint run --build-tags=e2e,integration
 
-check-contracts: ## Check resources/contracts matches the canonical contracts in the switchyard repo.
+check-contracts: ## Check resources/contracts matches the canonical contracts in the switchyard-platform repo.
 	@for contract in $(CONTRACTS); do \
 		canonical=$$(curl -fsS --retry 3 --retry-all-errors "$(CONTRACTS_URL)/$$contract") \
-			|| { echo "could not download switchyard's contracts/$$contract"; exit 1; }; \
+			|| { echo "could not download switchyard-platform's contracts/$$contract"; exit 1; }; \
 		printf '%s\n' "$$canonical" | diff -u - "resources/contracts/$$contract" \
-			|| { echo "resources/contracts/$$contract differs from switchyard's contracts/$$contract"; exit 1; }; \
+			|| { echo "resources/contracts/$$contract differs from switchyard-platform's contracts/$$contract"; exit 1; }; \
 	done; echo "contracts match"
 
 # ---- Build ------------------------------------------------------------------
