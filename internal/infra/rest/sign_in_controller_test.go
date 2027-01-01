@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 
 	"github.com/switchyard-hq/team-manager/internal/app/peopleadmin"
 	"github.com/switchyard-hq/team-manager/internal/app/signin"
@@ -38,7 +39,7 @@ func (f *fakeSignIn) Person(context.Context, string) (*people.Person, error) {
 	return people.NewPerson(teamID, "sara@example.com", "admin", adminNow)
 }
 
-func (f *fakeSignIn) End(context.Context, string) error { return f.err }
+func (f *fakeSignIn) SignOut(context.Context, string) error { return f.err }
 
 // fakePeople fails every use case with err.
 type fakePeople struct{ err error }
@@ -95,19 +96,19 @@ func TestSignIn_ErrorStatuses(t *testing.T) {
 		"weak password":    {people.ErrWeakPassword, http.StatusBadRequest, codeInvalidRequest},
 		"refused":          {signin.ErrRefused, http.StatusUnauthorized, codeWrongCredentials},
 		"waiting":          {people.ErrWaiting, http.StatusForbidden, codeWaitingForAdmin},
-		"no such link":     {signin.ErrNoSuchLink, http.StatusNotFound, codeNotFound},
-		"expired link":     {people.ErrLinkExpired, http.StatusNotFound, codeNotFound},
-		"too many waiting": {signin.ErrTooManyWaiting, http.StatusTooManyRequests, codeTooManyAttempts},
-		"unexpected":       {errDatabaseDown, http.StatusInternalServerError, codeInternal},
+		"no such link":     {signin.ErrNoSuchLink, http.StatusNotFound, httpapi.CodeNotFound},
+		"expired link":     {people.ErrLinkExpired, http.StatusNotFound, httpapi.CodeNotFound},
+		"too many waiting": {signin.ErrTooManyWaiting, http.StatusTooManyRequests, httpapi.CodeTooManyAttempts},
+		"unexpected":       {errDatabaseDown, http.StatusInternalServerError, httpapi.CodeInternal},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{err: tc.err}})
+			handler := newTeamManagerHandler(t, handlerOptions{signIn: &fakeSignIn{err: testCase.err}})
 			for _, path := range []string{"/admin/v1/sign-up", "/admin/v1/sign-in", "/admin/v1/password"} {
 				answer := browse(t, handler, http.MethodPost, path, `{}`)
-				assert.Equal(t, tc.want, answer.Code, path)
-				assert.Contains(t, answer.Body.String(), `"code":"`+tc.code+`"`, path)
+				assert.Equal(t, testCase.want, answer.Code, path)
+				assert.Contains(t, answer.Body.String(), `"code":"`+testCase.code+`"`, path)
 				assert.NotContains(t, answer.Body.String(), errDatabaseDown.Error())
 				assert.Empty(t, answer.Result().Cookies())
 				assert.Equal(t, http.StatusBadRequest, browse(t, handler, http.MethodPost, path, `nope`).Code, path)
@@ -145,16 +146,16 @@ func TestPeopleController_ErrorStatuses(t *testing.T) {
 		"removed":    {people.ErrRemoved, http.StatusConflict},
 		"unexpected": {errors.New("disk full"), http.StatusInternalServerError},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			handler := newTeamManagerHandler(t, handlerOptions{people: fakePeople{tc.err}, signIn: &fakeSignIn{}})
+			handler := newTeamManagerHandler(t, handlerOptions{people: fakePeople{testCase.err}, signIn: &fakeSignIn{}})
 			path := "/admin/v1/people"
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodGet, path, "").Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path, `{}`).Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPatch, path+"/"+teamID, `{}`).Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/remove", "").Code)
-			assert.Equal(t, tc.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/password-link", "").Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodGet, path, "").Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPost, path, `{}`).Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPatch, path+"/"+teamID, `{}`).Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/remove", "").Code)
+			assert.Equal(t, testCase.want, browse(t, handler, http.MethodPost, path+"/"+teamID+"/password-link", "").Code)
 			assert.Equal(t, http.StatusNotFound, browse(t, handler, http.MethodPost, path+"/nobody/remove", "").Code)
 			assert.Equal(t, http.StatusNotFound,
 				browse(t, handler, http.MethodPost, path+"/nobody/password-link", "").Code)

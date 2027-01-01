@@ -85,7 +85,7 @@ func GenerateKey(
 	if _, err := io.ReadFull(random, secret); err != nil {
 		return nil, "", fmt.Errorf("generate key: %w", err)
 	}
-	plaintext := KeyPrefix + base62(secret)
+	plaintext := KeyPrefix + encodeBase62(secret)
 	key := &APIKey{
 		id: id, teamID: teamID, name: name, hash: HashKey(plaintext), prefix: plaintext[:displayPrefixLength],
 		createdAt: now.UTC(),
@@ -165,9 +165,9 @@ func (k *APIKey) Revoke(now time.Time) error {
 	return nil
 }
 
-// base62 encodes bytes with base62Alphabet, keeping leading zero bytes as
+// encodeBase62 encodes bytes with base62Alphabet, keeping leading zero bytes as
 // leading '0's so every key has a predictable length.
-func base62(data []byte) string {
+func encodeBase62(data []byte) string {
 	number := new(big.Int).SetBytes(data)
 	base := big.NewInt(int64(len(base62Alphabet)))
 	remainder := new(big.Int)

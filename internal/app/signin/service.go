@@ -188,8 +188,8 @@ func (s *Service) Person(ctx context.Context, token string) (*people.Person, err
 	return person, nil
 }
 
-// End signs a session out; one that is already over is fine.
-func (s *Service) End(ctx context.Context, token string) error {
+// SignOut signs a session out; one that is already over is fine.
+func (s *Service) SignOut(ctx context.Context, token string) error {
 	if err := s.repository.EndSession(ctx, HashSecret(token)); err != nil {
 		return fmt.Errorf("end session: %w", err)
 	}

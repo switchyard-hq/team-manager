@@ -26,8 +26,8 @@ type Outbox struct {
 	now  func() time.Time
 }
 
-// Message is one queued event.
-type Message struct {
+// OutboxMessage is one queued event.
+type OutboxMessage struct {
 	ID         int64
 	Topic      string
 	Key        string // the team ID
@@ -62,7 +62,9 @@ func NewOutbox(pool *pgxpool.Pool, now func() time.Time) *Outbox {
 // in one transaction. If publish fails nothing is marked, so the messages are
 // sent again later: consumers must tolerate duplicates (at-least-once).
 // Rows another relay holds are skipped. It returns how many were published.
-func (o *Outbox) Relay(ctx context.Context, limit int, publish func(context.Context, []Message) error) (int, error) {
+func (o *Outbox) Relay(
+	ctx context.Context, limit int, publish func(context.Context, []OutboxMessage) error,
+) (int, error) {
 	published := 0
 	err := pgx.BeginFunc(ctx, o.pool, func(tx pgx.Tx) error {
 		query := queries.New(tx)
@@ -73,10 +75,10 @@ func (o *Outbox) Relay(ctx context.Context, limit int, publish func(context.Cont
 		if len(rows) == 0 {
 			return nil
 		}
-		messages := make([]Message, 0, len(rows))
+		messages := make([]OutboxMessage, 0, len(rows))
 		ids := make([]int64, 0, len(rows))
 		for _, row := range rows {
-			messages = append(messages, Message{
+			messages = append(messages, OutboxMessage{
 				ID: row.ID, Topic: row.Topic, Key: row.MessageKey, EventType: row.EventType,
 				Payload: row.Payload, OccurredAt: row.OccurredAt.UTC(),
 			})

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+
 	"github.com/switchyard-hq/team-manager/internal/app/keysnapshot"
 )
 
@@ -18,12 +20,14 @@ type snapshotReader interface {
 // (resources/contracts/http/team-manager-internal.v1.yaml).
 type KeySnapshotController struct {
 	reader snapshotReader
-	auth   *ServiceAuth
+	auth   *httpapi.ServiceAuth
 	log    *slog.Logger
 }
 
 // NewKeySnapshotController returns the key-snapshot controller.
-func NewKeySnapshotController(reader snapshotReader, auth *ServiceAuth, log *slog.Logger) *KeySnapshotController {
+func NewKeySnapshotController(
+	reader snapshotReader, auth *httpapi.ServiceAuth, log *slog.Logger,
+) *KeySnapshotController {
 	return &KeySnapshotController{reader: reader, auth: auth, log: log}
 }
 
@@ -44,5 +48,5 @@ func (c *KeySnapshotController) keySnapshot(w http.ResponseWriter, r *http.Reque
 		writeInternalError(w, r, c.log, "key snapshot request failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toKeySnapshotResponse(snapshot))
+	httpapi.WriteJSON(w, http.StatusOK, toKeySnapshotResponse(snapshot))
 }

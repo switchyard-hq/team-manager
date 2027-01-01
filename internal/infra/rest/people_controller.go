@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+
 	"github.com/switchyard-hq/team-manager/internal/app/peopleadmin"
 	"github.com/switchyard-hq/team-manager/internal/domain/people"
 )
@@ -52,7 +54,7 @@ func (c *PeopleController) listPeople(w http.ResponseWriter, r *http.Request) {
 	for _, person := range found {
 		list.Data = append(list.Data, toPersonResponse(person))
 	}
-	writeJSON(w, http.StatusOK, list)
+	httpapi.WriteJSON(w, http.StatusOK, list)
 }
 
 // addPerson answers POST /admin/v1/people.
@@ -81,7 +83,7 @@ func (c *PeopleController) addPerson(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toPersonResponse(person))
+	httpapi.WriteJSON(w, http.StatusCreated, toPersonResponse(person))
 }
 
 // changeRole answers PATCH /admin/v1/people/{id}.
@@ -117,7 +119,7 @@ func (c *PeopleController) changeRole(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toPersonResponse(person))
+	httpapi.WriteJSON(w, http.StatusOK, toPersonResponse(person))
 }
 
 // createPasswordLink answers POST /admin/v1/people/{id}/password-link.
@@ -147,7 +149,7 @@ func (c *PeopleController) createPasswordLink(w http.ResponseWriter, r *http.Req
 		return
 	}
 	w.Header().Set(cacheControl, neverCached)
-	writeJSON(w, http.StatusCreated, passwordLinkResponse{Secret: link.Secret, ExpiresAt: link.ExpiresAt})
+	httpapi.WriteJSON(w, http.StatusCreated, passwordLinkResponse{Secret: link.Secret, ExpiresAt: link.ExpiresAt})
 }
 
 // removePerson answers POST /admin/v1/people/{id}/remove.
@@ -182,7 +184,7 @@ func (c *PeopleController) writeError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, people.ErrInvalidEmail), errors.Is(err, people.ErrInvalidRole):
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
 	case errors.Is(err, peopleadmin.ErrPersonNotFound):
-		writeError(w, http.StatusNotFound, codeNotFound, err.Error())
+		writeError(w, http.StatusNotFound, httpapi.CodeNotFound, err.Error())
 	case errors.Is(err, peopleadmin.ErrEmailTaken), errors.Is(err, people.ErrRemoved):
 		writeError(w, http.StatusConflict, codeConflict, err.Error())
 	default:

@@ -1,3 +1,7 @@
+// Package metrics turns what team-manager observes into Prometheus
+// metrics. The rest and outboxrelay packages declare small observer
+// interfaces; the types here implement them, so nothing outside this
+// package imports Prometheus collectors.
 package metrics
 
 import (
@@ -5,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/switchyard-hq/go-service-kit/prometheusmetrics"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -19,13 +24,13 @@ type Tenancy struct {
 
 // NewTenancy registers team-manager's metrics.
 func NewTenancy(registry prometheus.Registerer) *Tenancy {
-	factory := metricFactory{registry}
+	factory := prometheusmetrics.NewFactory(registry)
 	return &Tenancy{
-		authFailures: factory.counter("admin_auth_failures_total",
+		authFailures: factory.Counter("admin_auth_failures_total",
 			"Admin API requests with a missing or wrong admin token.").WithLabelValues(),
-		outboxPublished: factory.counter("outbox_events_published_total",
+		outboxPublished: factory.Counter("outbox_events_published_total",
 			"Domain events the outbox relay published to Kafka.").WithLabelValues(),
-		outboxFailures: factory.counter("outbox_publish_failures_total",
+		outboxFailures: factory.Counter("outbox_publish_failures_total",
 			"Outbox batches Kafka did not take; the relay retries them.").WithLabelValues(),
 	}
 }

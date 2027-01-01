@@ -15,10 +15,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+	"github.com/switchyard-hq/go-service-kit/httpserver"
 
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
-	"github.com/switchyard-hq/team-manager/internal/platform"
 )
 
 const (
@@ -105,23 +106,23 @@ func TestAdminController_ErrorStatuses(t *testing.T) {
 	}{
 		"validation":      {tenancy.ErrInvalidSlug, http.StatusBadRequest, codeInvalidRequest},
 		"no changes":      {teamadmin.ErrNoChanges, http.StatusBadRequest, codeInvalidRequest},
-		"team not found":  {teamadmin.ErrTeamNotFound, http.StatusNotFound, codeNotFound},
+		"team not found":  {teamadmin.ErrTeamNotFound, http.StatusNotFound, httpapi.CodeNotFound},
 		"slug taken":      {teamadmin.ErrSlugTaken, http.StatusConflict, codeConflict},
 		"archived":        {tenancy.ErrTeamArchived, http.StatusConflict, codeConflict},
 		"already revoked": {tenancy.ErrAlreadyRevoked, http.StatusConflict, codeConflict},
-		"unexpected":      {errors.New("database down"), http.StatusInternalServerError, codeInternal},
+		"unexpected":      {errors.New("database down"), http.StatusInternalServerError, httpapi.CodeInternal},
 	}
-	for name, tc := range tests {
+	for name, testCase := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var logs bytes.Buffer
-			handler := newAdminHandler(t, &fakeAdmin{err: tc.err}, &logs)
+			handler := newAdminHandler(t, &fakeAdmin{err: testCase.err}, &logs)
 			recorder := adminCall(t, handler, http.MethodGet, "/admin/v1/teams", "")
-			assert.Equal(t, tc.want, recorder.Code)
+			assert.Equal(t, testCase.want, recorder.Code)
 			var body errorBody
 			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-			assert.Equal(t, tc.code, body.Error.Code)
-			if tc.want == http.StatusInternalServerError {
+			assert.Equal(t, testCase.code, body.Error.Code)
+			if testCase.want == http.StatusInternalServerError {
 				assert.Equal(t, "internal error", body.Error.Message, "no detail leaks")
 				assert.Contains(t, logs.String(), "database down")
 			}
@@ -132,7 +133,7 @@ func TestAdminController_ErrorStatuses(t *testing.T) {
 func TestNewHandler_LeavesAdminOutWhenOff(t *testing.T) {
 	t.Parallel()
 	handler := NewHandler(slog.Default(), Controllers{
-		Health: NewHealthController(platform.NewHealth(nil)), Docs: NewDocsController(),
+		Health: NewHealthController(httpserver.NewHealth(nil)), Docs: NewDocsController(),
 	})
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/teams", nil))

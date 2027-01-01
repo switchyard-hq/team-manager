@@ -27,7 +27,7 @@ const (
 
 // outbox hands out queued messages; postgres.Outbox is one.
 type outbox interface {
-	Relay(ctx context.Context, limit int, publish func(context.Context, []postgres.Message) error) (int, error)
+	Relay(ctx context.Context, limit int, publish func(context.Context, []postgres.OutboxMessage) error) (int, error)
 }
 
 // producer writes records and waits for the broker; *kgo.Client is one.
@@ -45,25 +45,25 @@ type Options struct {
 type Relay struct {
 	outbox   outbox
 	producer producer
-	opts     Options
+	options  Options
 	log      *slog.Logger
 }
 
 // New returns a relay.
-func New(outbox outbox, producer producer, opts Options, log *slog.Logger) *Relay {
-	if opts.Interval <= 0 {
-		opts.Interval = defaultInterval
+func New(outbox outbox, producer producer, options Options, log *slog.Logger) *Relay {
+	if options.Interval <= 0 {
+		options.Interval = defaultInterval
 	}
-	if opts.BatchSize <= 0 {
-		opts.BatchSize = defaultBatch
+	if options.BatchSize <= 0 {
+		options.BatchSize = defaultBatch
 	}
-	return &Relay{outbox: outbox, producer: producer, opts: opts, log: log}
+	return &Relay{outbox: outbox, producer: producer, options: options, log: log}
 }
 
 // Run relays until ctx is done. A failure is logged and retried at the next
 // tick; what was not published stays queued for the next run.
 func (r *Relay) Run(ctx context.Context) {
-	ticker := time.NewTicker(r.opts.Interval)
+	ticker := time.NewTicker(r.options.Interval)
 	defer ticker.Stop()
 	for {
 		r.drain(ctx)
@@ -78,21 +78,21 @@ func (r *Relay) Run(ctx context.Context) {
 // drain publishes full batches until the outbox runs short.
 func (r *Relay) drain(ctx context.Context) {
 	for ctx.Err() == nil {
-		published, err := r.outbox.Relay(ctx, r.opts.BatchSize, r.publish)
+		published, err := r.outbox.Relay(ctx, r.options.BatchSize, r.publish)
 		if err != nil {
 			if ctx.Err() == nil {
 				r.log.ErrorContext(ctx, "outbox relay failed; retrying at the next tick", slog.Any("error", err))
 			}
 			return
 		}
-		if published < r.opts.BatchSize {
+		if published < r.options.BatchSize {
 			return
 		}
 	}
 }
 
 // publish produces a batch, in order, and waits until Kafka has all of it.
-func (r *Relay) publish(ctx context.Context, messages []postgres.Message) error {
+func (r *Relay) publish(ctx context.Context, messages []postgres.OutboxMessage) error {
 	records := make([]*kgo.Record, 0, len(messages))
 	for _, message := range messages {
 		records = append(records, &kgo.Record{

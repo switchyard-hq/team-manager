@@ -34,24 +34,24 @@ var errMalformedHash = errors.New("malformed password hash")
 // many at once would outgrow the container. Create one with NewHasher.
 type Hasher struct {
 	turn chan struct{}
-	// nobodys is a hash no password matches, checked when there is no hash
+	// unmatchable is a hash no password matches, checked when there is no hash
 	// to check, so that an unknown person takes as long as a known one.
-	nobodys string
+	unmatchable string
 }
 
 // NewHasher returns a hasher.
 func NewHasher() *Hasher {
-	return &Hasher{turn: make(chan struct{}, 1), nobodys: encode(make([]byte, saltLength), make([]byte, keyLength))}
+	return &Hasher{turn: make(chan struct{}, 1), unmatchable: encode(make([]byte, saltLength), make([]byte, keyLength))}
 }
 
 // Hash returns the form password is stored in.
 func (h *Hasher) Hash(ctx context.Context, password string) (string, error) {
 	salt := make([]byte, saltLength)
 	_, _ = rand.Read(salt) // never fails: crypto/rand ends the program instead
-	if err := h.wait(ctx); err != nil {
+	if err := h.takeTurn(ctx); err != nil {
 		return "", err
 	}
-	defer h.done()
+	defer h.endTurn()
 	return encode(salt, argon2.IDKey([]byte(password), salt, passes, memoryKiB, lanes, keyLength)), nil
 }
 
@@ -59,7 +59,7 @@ func (h *Hasher) Hash(ctx context.Context, password string) (string, error) {
 // hash matches nothing.
 func (h *Hasher) Matches(ctx context.Context, hash, password string) (bool, error) {
 	if hash == "" {
-		hash = h.nobodys
+		hash = h.unmatchable
 	}
 	var version, memory, time uint32
 	var threads uint8
@@ -76,16 +76,16 @@ func (h *Hasher) Matches(ctx context.Context, hash, password string) (bool, erro
 	if saltErr != nil || keyErr != nil || len(want) != keyLength {
 		return false, errMalformedHash
 	}
-	if err := h.wait(ctx); err != nil {
+	if err := h.takeTurn(ctx); err != nil {
 		return false, err
 	}
-	defer h.done()
+	defer h.endTurn()
 	got := argon2.IDKey([]byte(password), salt, time, memory, threads, keyLength)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-// wait takes this caller's turn, or gives up when ctx ends.
-func (h *Hasher) wait(ctx context.Context) error {
+// takeTurn takes this caller's turn, or gives up when ctx ends.
+func (h *Hasher) takeTurn(ctx context.Context) error {
 	select {
 	case h.turn <- struct{}{}:
 		return nil
@@ -94,7 +94,7 @@ func (h *Hasher) wait(ctx context.Context) error {
 	}
 }
 
-func (h *Hasher) done() { <-h.turn }
+func (h *Hasher) endTurn() { <-h.turn }
 
 func encode(salt, key []byte) string {
 	text := base64.RawStdEncoding.EncodeToString

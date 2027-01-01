@@ -23,16 +23,16 @@ import (
 func TestOutbox_RelayPublishesInOrderAndMarks(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
-	repo := NewRepository(pool)
+	repository := NewRepository(pool)
 	team := newTeam(t, "alpha")
-	require.NoError(t, repo.AddTeam(t.Context(), team, "admin"))
+	require.NoError(t, repository.AddTeam(t.Context(), team, "admin"))
 	expiry := testNow.Add(time.Hour)
 	key := newKey(t, team.ID(), expiry)
-	require.NoError(t, repo.AddKey(t.Context(), key, "admin"))
+	require.NoError(t, repository.AddKey(t.Context(), key, "admin"))
 	outbox := NewOutbox(pool, func() time.Time { return testNow })
 
-	var got []Message
-	published, err := outbox.Relay(t.Context(), 10, func(_ context.Context, messages []Message) error {
+	var got []OutboxMessage
+	published, err := outbox.Relay(t.Context(), 10, func(_ context.Context, messages []OutboxMessage) error {
 		got = messages
 		return nil
 	})
@@ -55,7 +55,7 @@ func TestOutbox_RelayPublishesInOrderAndMarks(t *testing.T) {
 	assert.Equal(t, expiry.Format(time.RFC3339), issued["expires_at"])
 	assert.NotContains(t, string(got[1].Payload), key.Hash(), "the hash never leaves the database")
 
-	published, err = outbox.Relay(t.Context(), 10, func(context.Context, []Message) error {
+	published, err = outbox.Relay(t.Context(), 10, func(context.Context, []OutboxMessage) error {
 		t.Error("nothing is left to publish")
 		return nil
 	})
@@ -70,10 +70,10 @@ func TestOutbox_FailedPublishIsRetried(t *testing.T) {
 	outbox := NewOutbox(pool, time.Now)
 
 	brokerDown := errors.New("broker down")
-	_, err := outbox.Relay(t.Context(), 10, func(context.Context, []Message) error { return brokerDown })
+	_, err := outbox.Relay(t.Context(), 10, func(context.Context, []OutboxMessage) error { return brokerDown })
 	require.ErrorIs(t, err, brokerDown)
 
-	published, err := outbox.Relay(t.Context(), 10, func(context.Context, []Message) error { return nil })
+	published, err := outbox.Relay(t.Context(), 10, func(context.Context, []OutboxMessage) error { return nil })
 	require.NoError(t, err)
 	assert.Equal(t, 1, published, "the message is still queued")
 }
@@ -81,12 +81,12 @@ func TestOutbox_FailedPublishIsRetried(t *testing.T) {
 func TestOutbox_RelayTakesAtMostLimit(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
-	repo := NewRepository(pool)
+	repository := NewRepository(pool)
 	for _, slug := range []string{"alpha", "bravo", "charlie"} {
-		require.NoError(t, repo.AddTeam(t.Context(), newTeam(t, slug), "admin"))
+		require.NoError(t, repository.AddTeam(t.Context(), newTeam(t, slug), "admin"))
 	}
 	outbox := NewOutbox(pool, time.Now)
-	noop := func(context.Context, []Message) error { return nil }
+	noop := func(context.Context, []OutboxMessage) error { return nil }
 
 	published, err := outbox.Relay(t.Context(), 2, noop)
 	require.NoError(t, err)

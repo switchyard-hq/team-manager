@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 )
 
 func TestWriteInternalError(t *testing.T) {
@@ -23,7 +24,7 @@ func TestWriteInternalError(t *testing.T) {
 		logged bool
 	}{
 		"a failure is logged":            {t.Context(), http.StatusInternalServerError, true},
-		"a client that left is no fault": {left, statusClientClosed, false},
+		"a client that left is no fault": {left, httpapi.StatusClientClosed, false},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
