@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+
 	"github.com/switchyard-hq/team-manager/internal/app/signin"
 	"github.com/switchyard-hq/team-manager/internal/domain/people"
 )
@@ -45,13 +47,13 @@ type SignInController struct {
 	service       signInService
 	signInOptions SignInOptions
 	adminAuth     *AdminAuth
-	serviceAuth   *ServiceAuth
+	serviceAuth   *httpapi.ServiceAuth
 	log           *slog.Logger
 }
 
 // NewSignInController returns the sign-in controller.
 func NewSignInController(
-	service signInService, options SignInOptions, adminAuth *AdminAuth, serviceAuth *ServiceAuth, log *slog.Logger,
+	service signInService, options SignInOptions, adminAuth *AdminAuth, serviceAuth *httpapi.ServiceAuth, log *slog.Logger,
 ) *SignInController {
 	return &SignInController{
 		service: service, signInOptions: options, adminAuth: adminAuth, serviceAuth: serviceAuth, log: log,
@@ -75,7 +77,7 @@ func (c *SignInController) me(w http.ResponseWriter, r *http.Request) {
 		answer.Email = who.person.Email()
 	}
 	w.Header().Set(cacheControl, neverCached)
-	writeJSON(w, http.StatusOK, answer)
+	httpapi.WriteJSON(w, http.StatusOK, answer)
 }
 
 // signUp answers POST /admin/v1/sign-up.
@@ -203,7 +205,7 @@ func (c *SignInController) checkSession(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, r, c.log, "session check failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, checkedSessionResponse{Person: toCheckedPerson(person)})
+	httpapi.WriteJSON(w, http.StatusOK, checkedSessionResponse{Person: toCheckedPerson(person)})
 }
 
 func toCheckedPerson(person *people.Person) *checkedPerson {
@@ -235,9 +237,10 @@ func (c *SignInController) writeError(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, people.ErrWaiting):
 		writeError(w, http.StatusForbidden, codeWaitingForAdmin, "an admin has to let you in first")
 	case errors.Is(err, signin.ErrNoSuchLink), errors.Is(err, people.ErrLinkExpired):
-		writeError(w, http.StatusNotFound, codeNotFound, "this link was used or has expired; ask an admin for a new one")
+		writeError(w, http.StatusNotFound, httpapi.CodeNotFound,
+			"this link was used or has expired; ask an admin for a new one")
 	case errors.Is(err, signin.ErrTooManyWaiting):
-		writeError(w, http.StatusTooManyRequests, codeTooManyAttempts, signin.ErrTooManyWaiting.Error())
+		writeError(w, http.StatusTooManyRequests, httpapi.CodeTooManyAttempts, signin.ErrTooManyWaiting.Error())
 	default:
 		writeInternalError(w, r, c.log, "sign-in request failed", err)
 	}

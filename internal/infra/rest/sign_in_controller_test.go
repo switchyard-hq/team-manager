@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 
 	"github.com/switchyard-hq/team-manager/internal/app/peopleadmin"
 	"github.com/switchyard-hq/team-manager/internal/app/signin"
@@ -95,10 +96,10 @@ func TestSignIn_ErrorStatuses(t *testing.T) {
 		"weak password":    {people.ErrWeakPassword, http.StatusBadRequest, codeInvalidRequest},
 		"refused":          {signin.ErrRefused, http.StatusUnauthorized, codeWrongCredentials},
 		"waiting":          {people.ErrWaiting, http.StatusForbidden, codeWaitingForAdmin},
-		"no such link":     {signin.ErrNoSuchLink, http.StatusNotFound, codeNotFound},
-		"expired link":     {people.ErrLinkExpired, http.StatusNotFound, codeNotFound},
-		"too many waiting": {signin.ErrTooManyWaiting, http.StatusTooManyRequests, codeTooManyAttempts},
-		"unexpected":       {errDatabaseDown, http.StatusInternalServerError, codeInternal},
+		"no such link":     {signin.ErrNoSuchLink, http.StatusNotFound, httpapi.CodeNotFound},
+		"expired link":     {people.ErrLinkExpired, http.StatusNotFound, httpapi.CodeNotFound},
+		"too many waiting": {signin.ErrTooManyWaiting, http.StatusTooManyRequests, httpapi.CodeTooManyAttempts},
+		"unexpected":       {errDatabaseDown, http.StatusInternalServerError, httpapi.CodeInternal},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

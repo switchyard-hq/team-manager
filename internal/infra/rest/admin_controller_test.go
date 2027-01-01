@@ -15,10 +15,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
+	"github.com/switchyard-hq/go-service-kit/httpserver"
 
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
-	"github.com/switchyard-hq/team-manager/internal/platform"
 )
 
 const (
@@ -105,11 +106,11 @@ func TestAdminController_ErrorStatuses(t *testing.T) {
 	}{
 		"validation":      {tenancy.ErrInvalidSlug, http.StatusBadRequest, codeInvalidRequest},
 		"no changes":      {teamadmin.ErrNoChanges, http.StatusBadRequest, codeInvalidRequest},
-		"team not found":  {teamadmin.ErrTeamNotFound, http.StatusNotFound, codeNotFound},
+		"team not found":  {teamadmin.ErrTeamNotFound, http.StatusNotFound, httpapi.CodeNotFound},
 		"slug taken":      {teamadmin.ErrSlugTaken, http.StatusConflict, codeConflict},
 		"archived":        {tenancy.ErrTeamArchived, http.StatusConflict, codeConflict},
 		"already revoked": {tenancy.ErrAlreadyRevoked, http.StatusConflict, codeConflict},
-		"unexpected":      {errors.New("database down"), http.StatusInternalServerError, codeInternal},
+		"unexpected":      {errors.New("database down"), http.StatusInternalServerError, httpapi.CodeInternal},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -132,7 +133,7 @@ func TestAdminController_ErrorStatuses(t *testing.T) {
 func TestNewHandler_LeavesAdminOutWhenOff(t *testing.T) {
 	t.Parallel()
 	handler := NewHandler(slog.Default(), Controllers{
-		Health: NewHealthController(platform.NewHealth(nil)), Docs: NewDocsController(),
+		Health: NewHealthController(httpserver.NewHealth(nil)), Docs: NewDocsController(),
 	})
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/teams", nil))

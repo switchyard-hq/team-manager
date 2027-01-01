@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/switchyard-hq/go-service-kit/httpapi"
 
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
@@ -69,7 +70,7 @@ func (c *AdminController) listTeams(w http.ResponseWriter, r *http.Request) {
 	for _, team := range teams {
 		list.Data = append(list.Data, toTeamResponse(team))
 	}
-	writeJSON(w, http.StatusOK, list)
+	httpapi.WriteJSON(w, http.StatusOK, list)
 }
 
 // createTeam answers POST /admin/v1/teams.
@@ -100,7 +101,7 @@ func (c *AdminController) createTeam(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toTeamResponse(team))
+	httpapi.WriteJSON(w, http.StatusCreated, toTeamResponse(team))
 }
 
 // getTeam answers GET /admin/v1/teams/{id}.
@@ -125,7 +126,7 @@ func (c *AdminController) getTeam(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toTeamResponse(team))
+	httpapi.WriteJSON(w, http.StatusOK, toTeamResponse(team))
 }
 
 // updateTeam answers PATCH /admin/v1/teams/{id}.
@@ -165,7 +166,7 @@ func (c *AdminController) updateTeam(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toTeamResponse(team))
+	httpapi.WriteJSON(w, http.StatusOK, toTeamResponse(team))
 }
 
 // archiveTeam answers POST /admin/v1/teams/{id}/archive.
@@ -192,7 +193,7 @@ func (c *AdminController) archiveTeam(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toTeamResponse(team))
+	httpapi.WriteJSON(w, http.StatusOK, toTeamResponse(team))
 }
 
 // listKeys answers GET /admin/v1/teams/{id}/keys.
@@ -222,7 +223,7 @@ func (c *AdminController) listKeys(w http.ResponseWriter, r *http.Request) {
 	for _, key := range keys {
 		list.Data = append(list.Data, toKeyResponse(key, now))
 	}
-	writeJSON(w, http.StatusOK, list)
+	httpapi.WriteJSON(w, http.StatusOK, list)
 }
 
 // issueKey answers POST /admin/v1/teams/{id}/keys.
@@ -261,7 +262,7 @@ func (c *AdminController) issueKey(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, issuedKeyResponse{
+	httpapi.WriteJSON(w, http.StatusCreated, issuedKeyResponse{
 		keyResponse: toKeyResponse(issued.Key, issued.Key.CreatedAt()), Key: issued.Plaintext,
 	})
 }
@@ -290,7 +291,7 @@ func (c *AdminController) revokeKey(w http.ResponseWriter, r *http.Request) {
 		c.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toKeyResponse(key, c.now()))
+	httpapi.WriteJSON(w, http.StatusOK, toKeyResponse(key, c.now()))
 }
 
 // writeError maps a use-case error to its status; unknown errors are logged
@@ -300,7 +301,7 @@ func (c *AdminController) writeError(w http.ResponseWriter, r *http.Request, err
 	case isValidationError(err):
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
 	case errors.Is(err, teamadmin.ErrTeamNotFound), errors.Is(err, teamadmin.ErrKeyNotFound):
-		writeError(w, http.StatusNotFound, codeNotFound, err.Error())
+		writeError(w, http.StatusNotFound, httpapi.CodeNotFound, err.Error())
 	case errors.Is(err, teamadmin.ErrSlugTaken), errors.Is(err, tenancy.ErrTeamArchived),
 		errors.Is(err, tenancy.ErrAlreadyRevoked):
 		writeError(w, http.StatusConflict, codeConflict, err.Error())
@@ -342,7 +343,7 @@ func decodeAdminBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 func pathID(w http.ResponseWriter, r *http.Request, notFound error) (string, bool) {
 	id := r.PathValue("id")
 	if _, err := uuid.Parse(id); err != nil {
-		writeError(w, http.StatusNotFound, codeNotFound, notFound.Error())
+		writeError(w, http.StatusNotFound, httpapi.CodeNotFound, notFound.Error())
 		return "", false
 	}
 	return id, true

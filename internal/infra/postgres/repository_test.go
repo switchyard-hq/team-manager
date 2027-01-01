@@ -4,8 +4,6 @@ package postgres
 
 import (
 	"crypto/rand"
-	"io/fs"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,8 +16,6 @@ import (
 
 	"github.com/switchyard-hq/team-manager/internal/app/teamadmin"
 	"github.com/switchyard-hq/team-manager/internal/domain/tenancy"
-	"github.com/switchyard-hq/team-manager/internal/platform"
-	"github.com/switchyard-hq/team-manager/resources/database"
 )
 
 func newTeam(t *testing.T, slug string) *tenancy.Team {
@@ -36,14 +32,6 @@ func newKey(t *testing.T, teamID string, expiresAt time.Time) *tenancy.APIKey {
 	return key
 }
 
-// migrationCount is how many migrations the binary carries.
-func migrationCount(t *testing.T) int {
-	t.Helper()
-	files, err := fs.Glob(database.Migrations(), "*.sql")
-	require.NoError(t, err)
-	return len(files)
-}
-
 // auditActions lists the audit log's actions, oldest first.
 func auditActions(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
@@ -52,66 +40,6 @@ func auditActions(t *testing.T, pool *pgxpool.Pool) []string {
 	actions, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	return actions
-}
-
-func TestMigratePostgres_RunsOnlyNewMigrations(t *testing.T) {
-	t.Parallel()
-	pool := newPool(t) // a clone of the migrated template
-
-	applied, err := platform.MigratePostgres(t.Context(), pool, database.Migrations())
-	require.NoError(t, err)
-	assert.Zero(t, applied, "every migration is already recorded")
-
-	var version int64
-	require.NoError(t, pool.QueryRow(t.Context(),
-		"SELECT max(version_id) FROM migrations WHERE is_applied").Scan(&version))
-	assert.Equal(t, int64(migrationCount(t)), version)
-}
-
-// TestMigratePostgres_ReplicasStartingTogether: replicas starting at once
-// on an empty database migrate it exactly once; the others wait on the
-// lock, then find nothing left to do.
-func TestMigratePostgres_ReplicasStartingTogether(t *testing.T) {
-	t.Parallel()
-	name := "empty_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	admin, err := pgxpool.New(t.Context(), maintenanceDSN())
-	require.NoError(t, err)
-	defer admin.Close()
-	_, err = admin.Exec(t.Context(), "CREATE DATABASE "+name+" TEMPLATE template0")
-	require.NoError(t, err)
-	dsn := strings.Replace(templateDSN, "/"+templateDatabase+"?", "/"+name+"?", 1)
-
-	const replicas = 4
-	applied := make([]int, replicas)
-	errs := make([]error, replicas)
-	var started sync.WaitGroup
-	for i := range replicas {
-		started.Go(func() {
-			pool, err := pgxpool.New(t.Context(), dsn)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			defer pool.Close()
-			applied[i], errs[i] = platform.MigratePostgres(t.Context(), pool, database.Migrations())
-		})
-	}
-	started.Wait()
-	for _, err := range errs {
-		require.NoError(t, err)
-	}
-	total := 0
-	for _, n := range applied {
-		total += n
-	}
-	assert.Equal(t, migrationCount(t), total, "each migration ran once")
-}
-
-func TestOpenPostgres_UnreachableServer(t *testing.T) {
-	t.Parallel()
-	_, err := platform.OpenPostgres(t.Context(),
-		platform.Secret("postgres://u:p@127.0.0.1:1/db?connect_timeout=1"), platform.PostgresPool{MaxConns: 1})
-	require.Error(t, err)
 }
 
 func TestRepository_MissingRowsAreNotFound(t *testing.T) {

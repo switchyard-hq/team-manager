@@ -14,9 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"github.com/switchyard-hq/go-service-kit/postgrespool"
+	"github.com/switchyard-hq/go-service-kit/secret"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/switchyard-hq/team-manager/internal/platform"
 	"github.com/switchyard-hq/team-manager/resources/database"
 )
 
@@ -53,12 +54,12 @@ func runIntegration(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "postgres dsn:", err)
 		return 1
 	}
-	pool, err := platform.OpenPostgres(ctx, platform.Secret(templateDSN), platform.PostgresPool{MaxConns: 2})
+	pool, err := postgrespool.Open(ctx, secret.Value(templateDSN), postgrespool.Size{MaxConns: 2})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	_, err = platform.MigratePostgres(ctx, pool, database.Migrations())
+	_, err = postgrespool.Migrate(ctx, pool, database.Migrations())
 	pool.Close()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
