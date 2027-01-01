@@ -12,11 +12,11 @@
 ```text
 edge (/admin/ except the ledger's reports) ──▶ team-manager ──▶ PostgreSQL (team_manager)
 team-manager ──(outbox relay; Kafka: switchyard.tenancy.v1)──▶ llm-gateway
-llm-gateway ──GET /internal/v1/key-snapshot──▶ team-manager
-usage-ledger, knowledge-base ──POST /internal/v1/session-check──▶ team-manager
+llm-gateway, knowledge-base, agent-runner ──GET /internal/v1/key-snapshot──▶ team-manager
+usage-ledger, knowledge-base, agent-runner ──POST /internal/v1/session-check──▶ team-manager
 ```
 
-It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
+It talks to the other services only through these contracts, whose canonical copies live in the switchyard-platform repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
 
 | Contract | Role |
 |---|---|
@@ -56,7 +56,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | `POST /admin/v1/sign-in`, `POST /admin/v1/sign-out` | none | start and end a session |
 | `POST /admin/v1/password` | a password link | choose a password |
 | `POST /internal/v1/session-check` | service token | who a console session belongs to (never routed by the edge) |
-| `GET /internal/v1/key-snapshot` | service token | the gateways' key loader (never routed by the edge) |
+| `GET /internal/v1/key-snapshot` | service token | the key loader of llm-gateway, knowledge-base and agent-runner (never routed by the edge) |
 | `GET /health`, `GET /ready` | none | liveness; readiness (the database answers) |
 | `GET /metrics` | none | Prometheus metrics (`switchyard_admin_*`, `switchyard_outbox_*`, `switchyard_http_*`) |
 | `GET /openapi.yaml`, `GET /docs` | none | the spec, generated from code (`make docs`), and Swagger UI |
@@ -107,7 +107,7 @@ make docker           # the image, failing over its 30 MB budget
 
 Layout: `cmd/team-manager` (composition root and the e2e spec), `internal/domain/{tenancy,people}` (teams, keys, their events; people and roles), `internal/app/{teamadmin,keysnapshot,peopleadmin,signin}`, `internal/infra/{postgres,passwords,outboxrelay,rest,metrics}`, `resources/` (configs, migrations, queries, contract copies). Config, secrets, logging, telemetry and servers come from [go-service-kit](https://github.com/switchyard-hq/go-service-kit).
 
-To run the whole system, use the umbrella repo's Docker Compose stack.
+To run the whole system, use the switchyard-platform repo's Docker Compose stack.
 
 ## License
 
