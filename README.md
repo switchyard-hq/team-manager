@@ -1,6 +1,6 @@
 # Switchyard team manager
 
-**Who may call, how fast, and how much.** The team manager is the [Switchyard](https://github.com/switchyard-hq/switchyard) service that owns teams and their API keys: operators sign up and in to the console, create teams, set their rate limits and monthly budgets, and issue and revoke their keys through the admin API. Every change is audited and published as a tenancy event, and the gateways load the active keys from its internal key-snapshot API.
+**Who may call, how fast, and how much.** The team manager is the [Switchyard](https://github.com/switchyard-hq/switchyard-platform) service that owns teams and their API keys: operators sign up and in to the console, create teams, set their rate limits and monthly budgets, and issue and revoke their keys through the admin API. Every change is audited and published as a tenancy event, and the gateways load the active keys from its internal key-snapshot API.
 
 [![Quality checks](https://github.com/switchyard-hq/team-manager/actions/workflows/quality-checks.yml/badge.svg)](https://github.com/switchyard-hq/team-manager/actions/workflows/quality-checks.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=switchyard-hq_team-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=switchyard-hq_team-manager)
@@ -16,7 +16,7 @@ llm-gateway ──GET /internal/v1/key-snapshot──▶ team-manager
 usage-ledger, knowledge-base ──POST /internal/v1/session-check──▶ team-manager
 ```
 
-It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
+It talks to the other services only through these contracts, whose canonical copies live in the umbrella repo's [`contracts/`](https://github.com/switchyard-hq/switchyard-platform/tree/main/contracts); `resources/contracts/` holds this service's copies, and CI fails if they drift (`make check-contracts`).
 
 | Contract | Role |
 |---|---|

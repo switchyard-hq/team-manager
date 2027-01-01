@@ -72,7 +72,7 @@ jobs:
         run: make docs && git diff --exit-code -- api/openapi
       - name: Check the generated SQL code matches the queries
         run: make generate && git diff --exit-code -- internal/infra/postgres/queries
-      - name: Check the contract copies match the canonical contracts in switchyard
+      - name: Check the contract copies match the canonical contracts in switchyard-platform
         run: make check-contracts
 
   unit-tests:
