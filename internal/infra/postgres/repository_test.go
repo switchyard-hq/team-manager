@@ -44,39 +44,39 @@ func auditActions(t *testing.T, pool *pgxpool.Pool) []string {
 
 func TestRepository_MissingRowsAreNotFound(t *testing.T) {
 	t.Parallel()
-	repo := NewRepository(newPool(t))
+	repository := NewRepository(newPool(t))
 	missing := uuid.NewString()
 
-	_, err := repo.Team(t.Context(), missing)
+	_, err := repository.Team(t.Context(), missing)
 	require.ErrorIs(t, err, teamadmin.ErrTeamNotFound)
-	_, err = repo.UpdateTeam(t.Context(), missing, "admin", func(*tenancy.Team) error { return nil })
+	_, err = repository.UpdateTeam(t.Context(), missing, "admin", func(*tenancy.Team) error { return nil })
 	require.ErrorIs(t, err, teamadmin.ErrTeamNotFound)
-	_, err = repo.UpdateKey(t.Context(), missing, "admin", func(*tenancy.APIKey) error { return nil })
+	_, err = repository.UpdateKey(t.Context(), missing, "admin", func(*tenancy.APIKey) error { return nil })
 	require.ErrorIs(t, err, teamadmin.ErrKeyNotFound)
-	err = repo.AddKey(t.Context(), newKey(t, missing, time.Time{}), "admin")
+	err = repository.AddKey(t.Context(), newKey(t, missing, time.Time{}), "admin")
 	require.ErrorIs(t, err, teamadmin.ErrTeamNotFound)
 }
 
 func TestRepository_UpdateTeamSavesOnlyOnSuccess(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
-	repo := NewRepository(pool)
+	repository := NewRepository(pool)
 	team := newTeam(t, "alpha")
-	require.NoError(t, repo.AddTeam(t.Context(), team, "admin"))
+	require.NoError(t, repository.AddTeam(t.Context(), team, "admin"))
 
-	updated, err := repo.UpdateTeam(t.Context(), team.ID(), "ops", func(team *tenancy.Team) error {
+	updated, err := repository.UpdateTeam(t.Context(), team.ID(), "ops", func(team *tenancy.Team) error {
 		require.NoError(t, team.UpdateLimits(tenancy.Limits{RPS: 50, Burst: 100}, testNow))
 		return team.Archive(testNow)
 	})
 	require.NoError(t, err)
 	assert.True(t, updated.Archived())
 
-	_, err = repo.UpdateTeam(t.Context(), team.ID(), "ops", func(team *tenancy.Team) error {
+	_, err = repository.UpdateTeam(t.Context(), team.ID(), "ops", func(team *tenancy.Team) error {
 		return team.SetBudget(5, testNow) // archived: refused
 	})
 	require.ErrorIs(t, err, tenancy.ErrTeamArchived)
 
-	loaded, err := repo.Team(t.Context(), team.ID())
+	loaded, err := repository.Team(t.Context(), team.ID())
 	require.NoError(t, err)
 	assert.Equal(t, tenancy.Limits{RPS: 50, Burst: 100}, loaded.Limits())
 	assert.Equal(t, int64(1_000), loaded.BudgetMicros())
@@ -86,16 +86,16 @@ func TestRepository_UpdateTeamSavesOnlyOnSuccess(t *testing.T) {
 
 func TestRepository_ConcurrentUpdatesDoNotLoseWrites(t *testing.T) {
 	t.Parallel()
-	repo := NewRepository(newPool(t))
+	repository := NewRepository(newPool(t))
 	team := newTeam(t, "alpha")
-	require.NoError(t, repo.AddTeam(t.Context(), team, "admin"))
+	require.NoError(t, repository.AddTeam(t.Context(), team, "admin"))
 
 	const writers = 10
 	var wg sync.WaitGroup
 	errs := make(chan error, writers)
 	for range writers {
 		wg.Go(func() {
-			_, err := repo.UpdateTeam(t.Context(), team.ID(), "admin", func(team *tenancy.Team) error {
+			_, err := repository.UpdateTeam(t.Context(), team.ID(), "admin", func(team *tenancy.Team) error {
 				return team.SetBudget(team.BudgetMicros()+1, testNow)
 			})
 			errs <- err
@@ -106,7 +106,7 @@ func TestRepository_ConcurrentUpdatesDoNotLoseWrites(t *testing.T) {
 	for err := range errs {
 		require.NoError(t, err)
 	}
-	loaded, err := repo.Team(t.Context(), team.ID())
+	loaded, err := repository.Team(t.Context(), team.ID())
 	require.NoError(t, err)
 	assert.Equal(t, int64(1_000+writers), loaded.BudgetMicros(), "row locks serialise the updates")
 }
@@ -115,18 +115,18 @@ func TestRepository_ConcurrentUpdatesDoNotLoseWrites(t *testing.T) {
 // key, so only the database clock can make one.
 func TestRepository_ExpiredKeysAreNotCredentials(t *testing.T) {
 	t.Parallel()
-	repo := NewRepository(newPool(t))
+	repository := NewRepository(newPool(t))
 	team := newTeam(t, "alpha")
-	require.NoError(t, repo.AddTeam(t.Context(), team, "admin"))
+	require.NoError(t, repository.AddTeam(t.Context(), team, "admin"))
 	valid := newKey(t, team.ID(), time.Time{})
 	expired := tenancy.RehydrateKey(tenancy.KeyState{
 		ID: uuid.NewString(), TeamID: team.ID(), Name: "old", Hash: tenancy.HashKey("sk-sy-old"),
 		Prefix: "sk-sy-old", CreatedAt: time.Now().Add(-2 * time.Hour), ExpiresAt: time.Now().Add(-time.Hour),
 	})
-	require.NoError(t, repo.AddKey(t.Context(), valid, "admin"))
-	require.NoError(t, repo.AddKey(t.Context(), expired, "admin"))
+	require.NoError(t, repository.AddKey(t.Context(), valid, "admin"))
+	require.NoError(t, repository.AddKey(t.Context(), expired, "admin"))
 
-	credentials, err := repo.Credentials(t.Context())
+	credentials, err := repository.Credentials(t.Context())
 
 	require.NoError(t, err)
 	require.Len(t, credentials, 1)

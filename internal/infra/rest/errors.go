@@ -26,11 +26,11 @@ const (
 
 // errorBody is every error answer.
 type errorBody struct {
-	Error wireError `json:"error"`
+	Error jsonError `json:"error"`
 } //	@name	ErrorResponse
 
-// wireError says what went wrong.
-type wireError struct {
+// jsonError says what went wrong.
+type jsonError struct {
 	Message string `json:"message"`
 	Type    string `enums:"invalid_request_error,server_error" json:"type"`
 	// invalid_request, unauthorized, forbidden, too_many_attempts, invalid_service_token, not_found, conflict,
@@ -40,7 +40,7 @@ type wireError struct {
 
 // writeError writes an error answer.
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	httpapi.WriteJSON(w, status, errorBody{Error: wireError{Message: message, Type: errorType(status), Code: code}})
+	httpapi.WriteJSON(w, status, errorBody{Error: jsonError{Message: message, Type: errorType(status), Code: code}})
 }
 
 // writeInternalError answers 500 and logs the cause, which it keeps from the

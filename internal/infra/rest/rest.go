@@ -88,7 +88,10 @@ func routes(c Controllers) []httpapi.Route { //nolint:varnamelen // c is read on
 	}
 	if c.SignIn != nil {
 		table = append(table,
-			httpapi.Route{Method: http.MethodGet, Path: "/admin/v1/me", Handler: c.SignIn.adminAuth.guard(c.SignIn.me)},
+			httpapi.Route{
+				Method: http.MethodGet, Path: "/admin/v1/me",
+				Handler: c.SignIn.adminAuth.guard(c.SignIn.currentPerson),
+			},
 			httpapi.Route{Method: http.MethodPost, Path: "/admin/v1/sign-up", Handler: c.SignIn.signUp},
 			httpapi.Route{Method: http.MethodPost, Path: "/admin/v1/sign-in", Handler: c.SignIn.signIn},
 			httpapi.Route{Method: http.MethodPost, Path: "/admin/v1/password", Handler: c.SignIn.choosePassword},

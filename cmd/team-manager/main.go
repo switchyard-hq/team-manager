@@ -1,12 +1,8 @@
 // Command team-manager runs Switchyard's team manager: operators create
 // teams, set their limits and budgets, and issue and revoke their API keys
-// through the admin API, signed in with an email and password. Every change is written with its domain events to
-// an outbox in PostgreSQL and relayed to Kafka; the gateways load the
-// active keys from the internal key-snapshot API.
-//
-// This file is the composition root: it opens every resource the service
-// uses, injects them into the services, builds the HTTP server, and owns
-// startup and graceful shutdown. Business logic never goes here.
+// through the admin API. Every change is relayed to Kafka through an outbox
+// in PostgreSQL; the gateways load the active keys from the key-snapshot API.
+// It is the composition root: wiring, startup and graceful shutdown only.
 package main
 
 import (
@@ -84,17 +80,17 @@ func Run(ctx context.Context, logOutput io.Writer, args []string, getenv func(st
 	tenancyMetrics := metrics.NewTenancy(registry)
 	tracing := httpapi.Tracing{Tracer: serviceTelemetry.Tracer.Tracer(tracerName), Propagator: serviceTelemetry.Propagator}
 
-	outside, err := openResources(ctx, settings, logger, getenv)
+	external, err := openResources(ctx, settings, logger, getenv)
 	if err != nil {
 		return err
 	}
-	defer outside.close()
+	defer external.close()
 
-	teamServices, err := newServices(settings, outside, logger, getenv, tenancyMetrics, tracing)
+	teamServices, err := newServices(settings, external, logger, getenv, tenancyMetrics, tracing)
 	if err != nil {
 		return err
 	}
-	health := httpserver.NewHealth(outside.ready)
+	health := httpserver.NewHealth(external.ready)
 	controllers := teamServices.controllers(health)
 	controllers.Metrics = rest.NewMetricsController(prometheusmetrics.Handler(registry))
 	controllers.Requests = prometheusmetrics.NewHTTP(registry, prometheusmetrics.AdminRequestBuckets())
@@ -204,10 +200,10 @@ type services struct {
 
 // newServices builds the services, injecting the resources each one needs.
 func newServices(
-	settings configuration, outside *resources, logger *slog.Logger, getenv func(string) string,
+	settings configuration, external *resources, logger *slog.Logger, getenv func(string) string,
 	tenancyMetrics *metrics.Tenancy, tracing httpapi.Tracing,
 ) (services, error) {
-	repository := postgres.NewRepository(outside.databasePool)
+	repository := postgres.NewRepository(external.databasePool)
 	adminToken, err := secret.Load(getenv, settings.AdminAPI.AdminTokenEnv)
 	if err != nil {
 		return services{}, fmt.Errorf("admin_api: %w", err)
@@ -233,8 +229,8 @@ func newServices(
 	return services{
 		teamAdmin:    teamadmin.NewService(repository, repository, time.Now, newID, rand.Reader),
 		keySnapshots: keysnapshot.NewReader(repository, time.Now),
-		outboxRelay: outboxrelay.New(postgres.NewOutbox(outside.databasePool, time.Now),
-			tenancyMetrics.Producer(outside.eventProducer),
+		outboxRelay: outboxrelay.New(postgres.NewOutbox(external.databasePool, time.Now),
+			tenancyMetrics.Producer(external.eventProducer),
 			outboxrelay.Options{Interval: settings.Outbox.Interval, BatchSize: settings.Outbox.BatchSize}, logger),
 		peopleAdmin:   peopleadmin.NewService(repository, time.Now, newID),
 		signIn:        signIn,

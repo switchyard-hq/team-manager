@@ -39,7 +39,7 @@ func (f *fakeSignIn) Person(context.Context, string) (*people.Person, error) {
 	return people.NewPerson(teamID, "sara@example.com", "admin", adminNow)
 }
 
-func (f *fakeSignIn) End(context.Context, string) error { return f.err }
+func (f *fakeSignIn) SignOut(context.Context, string) error { return f.err }
 
 // fakePeople fails every use case with err.
 type fakePeople struct{ err error }

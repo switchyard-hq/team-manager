@@ -22,7 +22,7 @@ import (
 )
 
 // postgresImage is the server the tests run against; keep it in step with
-// the umbrella repo's deploy/compose.yaml.
+// the umbrella repository's deploy/compose.yaml.
 const postgresImage = "postgres:19-alpine"
 
 // templateDatabase is migrated once; each test clones it.

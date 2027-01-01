@@ -20,13 +20,13 @@ import (
 // fails, as postgres.Outbox does.
 type fakeOutbox struct {
 	mu     sync.Mutex
-	queued []postgres.Message
+	queued []postgres.OutboxMessage
 	err    error
 	calls  int
 }
 
 func (f *fakeOutbox) Relay(
-	ctx context.Context, limit int, publish func(context.Context, []postgres.Message) error,
+	ctx context.Context, limit int, publish func(context.Context, []postgres.OutboxMessage) error,
 ) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -78,15 +78,15 @@ func (f *fakeProducer) count() int {
 	return len(f.records)
 }
 
-func messages(n int) []postgres.Message {
-	out := make([]postgres.Message, n)
-	for i := range out {
-		out[i] = postgres.Message{
+func messages(n int) []postgres.OutboxMessage {
+	batch := make([]postgres.OutboxMessage, n)
+	for i := range batch {
+		batch[i] = postgres.OutboxMessage{
 			ID: int64(i + 1), Topic: postgres.TenancyTopic, Key: "team-1", EventType: "team.created",
 			Payload: []byte(`{"type":"team.created"}`), OccurredAt: time.Unix(int64(i), 0).UTC(),
 		}
 	}
-	return out
+	return batch
 }
 
 func TestRelay_PublishesEveryBatchInOrder(t *testing.T) {
@@ -148,5 +148,5 @@ func TestRelay_RunRetriesUntilStopped(t *testing.T) {
 func TestNew_Defaults(t *testing.T) {
 	t.Parallel()
 	relay := New(&fakeOutbox{}, &fakeProducer{}, Options{}, slog.Default())
-	assert.Equal(t, Options{Interval: defaultInterval, BatchSize: defaultBatch}, relay.opts)
+	assert.Equal(t, Options{Interval: defaultInterval, BatchSize: defaultBatch}, relay.options)
 }

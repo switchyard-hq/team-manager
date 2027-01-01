@@ -1,10 +1,7 @@
-// Package postgres stores team-manager's data in PostgreSQL: teams and
-// their API keys (the write side of teamadmin's ports and the key
-// snapshot's source), the audit log, and the outbox. Every write saves the
-// aggregate, its domain events (as outbox rows) and an audit entry in one
-// transaction, so an event is published exactly when its change is
-// committed. The SQL lives in resources/database and is compiled by sqlc
-// into the queries package.
+// Package postgres stores team-manager's data in PostgreSQL. Every write saves
+// the aggregate, its events (as outbox rows) and an audit entry in one
+// transaction, so an event is published exactly when its change is committed.
+// sqlc compiles the SQL in resources/database into the queries package.
 package postgres
 
 import (
@@ -47,14 +44,14 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 
 // AddTeam saves a new team with its events; a used slug is ErrSlugTaken.
 func (r *Repository) AddTeam(ctx context.Context, team *tenancy.Team, actor string) error {
-	return r.inTx(ctx, func(query *queries.Queries) error {
+	return r.inTransaction(ctx, func(query *queries.Queries) error {
 		state := team.State()
 		rps, burst := limitColumns(state.Limits)
 		err := query.InsertTeam(ctx, queries.InsertTeamParams{
 			ID: state.ID, Slug: state.Slug, Name: state.Name, RateLimitRps: rps, RateLimitBurst: burst,
 			BudgetMicros: state.BudgetMicros, CreatedAt: state.CreatedAt, ArchivedAt: nullTime(state.ArchivedAt),
 		})
-		if isCode(err, uniqueViolation) {
+		if isPostgresError(err, uniqueViolation) {
 			return teamadmin.ErrSlugTaken
 		}
 		if err != nil {
@@ -69,7 +66,7 @@ func (r *Repository) UpdateTeam(
 	ctx context.Context, id, actor string, change func(*tenancy.Team) error,
 ) (*tenancy.Team, error) {
 	var team *tenancy.Team
-	err := r.inTx(ctx, func(query *queries.Queries) error {
+	err := r.inTransaction(ctx, func(query *queries.Queries) error {
 		row, err := query.TeamForUpdate(ctx, id)
 		if err != nil {
 			return notFound(err, teamadmin.ErrTeamNotFound, "load team "+id)
@@ -118,13 +115,13 @@ func (r *Repository) Teams(ctx context.Context) ([]*tenancy.Team, error) {
 
 // AddKey saves a new key with its events; an unknown team is ErrTeamNotFound.
 func (r *Repository) AddKey(ctx context.Context, key *tenancy.APIKey, actor string) error {
-	return r.inTx(ctx, func(query *queries.Queries) error {
+	return r.inTransaction(ctx, func(query *queries.Queries) error {
 		state := key.State()
 		err := query.InsertKey(ctx, queries.InsertKeyParams{
 			ID: state.ID, TeamID: state.TeamID, Name: state.Name, KeyHash: state.Hash, KeyPrefix: state.Prefix,
 			CreatedAt: state.CreatedAt, ExpiresAt: nullTime(state.ExpiresAt), RevokedAt: nullTime(state.RevokedAt),
 		})
-		if isCode(err, foreignKeyViolation) {
+		if isPostgresError(err, foreignKeyViolation) {
 			return teamadmin.ErrTeamNotFound
 		}
 		if err != nil {
@@ -139,7 +136,7 @@ func (r *Repository) UpdateKey(
 	ctx context.Context, id, actor string, change func(*tenancy.APIKey) error,
 ) (*tenancy.APIKey, error) {
 	var key *tenancy.APIKey
-	err := r.inTx(ctx, func(query *queries.Queries) error {
+	err := r.inTransaction(ctx, func(query *queries.Queries) error {
 		row, err := query.KeyForUpdate(ctx, id)
 		if err != nil {
 			return notFound(err, teamadmin.ErrKeyNotFound, "load key "+id)
@@ -205,8 +202,8 @@ func (r *Repository) RecordAuthFailure(ctx context.Context, clientIP string, at 
 	return nil
 }
 
-// inTx runs fn in a transaction, committed when fn returns nil.
-func (r *Repository) inTx(ctx context.Context, fn func(*queries.Queries) error) error {
+// inTransaction runs fn in a transaction, committed when fn returns nil.
+func (r *Repository) inTransaction(ctx context.Context, fn func(*queries.Queries) error) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // fn's errors are already wrapped
 		return fn(queries.New(tx))
 	})
@@ -257,8 +254,8 @@ func notFound(err, sentinel error, what string) error {
 	return fmt.Errorf("%s: %w", what, err)
 }
 
-// isCode reports whether err is a PostgreSQL error with the given code.
-func isCode(err error, code string) bool {
+// isPostgresError reports whether err is a PostgreSQL error with the given code.
+func isPostgresError(err error, code string) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == code
 }

@@ -323,11 +323,11 @@ func isValidationError(err error) bool {
 	return false
 }
 
-// decodeAdminBody reads a JSON body into dst, answering 400 when it can't.
-func decodeAdminBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+// decodeAdminBody reads a JSON body into body, answering 400 when it can't.
+func decodeAdminBody(w http.ResponseWriter, r *http.Request, body any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAdminBodyBytes))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
+	if err := decoder.Decode(body); err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			writeError(w, http.StatusRequestEntityTooLarge, codeRequestTooLarge, "request body is too large")
 			return false

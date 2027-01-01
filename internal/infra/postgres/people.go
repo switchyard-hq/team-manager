@@ -35,7 +35,7 @@ var (
 
 // AddPerson saves a new person; a used email is ErrEmailTaken.
 func (r *Repository) AddPerson(ctx context.Context, person *people.Person, actor string) error {
-	return r.inTx(ctx, func(query *queries.Queries) error {
+	return r.inTransaction(ctx, func(query *queries.Queries) error {
 		if err := insertPerson(ctx, query, person, peopleadmin.ErrEmailTaken); err != nil {
 			return err
 		}
@@ -46,7 +46,7 @@ func (r *Repository) AddPerson(ctx context.Context, person *people.Person, actor
 // SignUp saves a person who waits for an admin; a used email is
 // ErrAlreadyKnown.
 func (r *Repository) SignUp(ctx context.Context, person *people.Person) error {
-	return r.inTx(ctx, func(query *queries.Queries) error {
+	return r.inTransaction(ctx, func(query *queries.Queries) error {
 		if err := insertPerson(ctx, query, person, signin.ErrAlreadyKnown); err != nil {
 			return err
 		}
@@ -68,7 +68,7 @@ func insertPerson(ctx context.Context, query *queries.Queries, person *people.Pe
 		ID: state.ID, Email: state.Email, Role: nullText(string(state.Role)),
 		PasswordHash: nullText(state.PasswordHash), AddedAt: state.AddedAt,
 	})
-	if isCode(err, uniqueViolation) {
+	if isPostgresError(err, uniqueViolation) {
 		return taken
 	}
 	if err != nil {
@@ -83,7 +83,7 @@ func (r *Repository) UpdatePerson(
 	ctx context.Context, id, actor, action string, when time.Time, change func(*people.Person) error,
 ) (*people.Person, error) {
 	var person *people.Person
-	err := r.inTx(ctx, func(query *queries.Queries) error {
+	err := r.inTransaction(ctx, func(query *queries.Queries) error {
 		row, err := query.PersonForUpdate(ctx, id)
 		if err != nil {
 			return notFound(err, peopleadmin.ErrPersonNotFound, "load person "+id)
@@ -136,7 +136,7 @@ func (r *Repository) PasswordHash(ctx context.Context, email string) (string, er
 // not audited: there may be many.
 func (r *Repository) SignIn(ctx context.Context, attempt signin.Attempt) error {
 	var refusal error
-	err := r.inTx(ctx, func(query *queries.Queries) error {
+	err := r.inTransaction(ctx, func(query *queries.Queries) error {
 		row, err := query.PersonByEmailForUpdate(ctx, attempt.Email)
 		if err != nil {
 			return notFound(err, signin.ErrNobody, "find who is signing in")
@@ -180,7 +180,7 @@ func startSession(ctx context.Context, query *queries.Queries, personID string, 
 func (r *Repository) ChoosePassword(
 	ctx context.Context, linkHash string, when time.Time, choose func(*people.Person) error,
 ) error {
-	return r.inTx(ctx, func(query *queries.Queries) error {
+	return r.inTransaction(ctx, func(query *queries.Queries) error {
 		row, err := query.PersonByPasswordLinkForUpdate(ctx, &linkHash)
 		if err != nil {
 			return notFound(err, signin.ErrNoSuchLink, "find whose password link it is")

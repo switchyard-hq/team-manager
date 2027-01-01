@@ -31,7 +31,7 @@ type signInService interface {
 	SignUp(ctx context.Context, email, password string) error
 	SignIn(ctx context.Context, email, password string) (signin.Session, error)
 	ChoosePassword(ctx context.Context, linkSecret, password string) error
-	End(ctx context.Context, token string) error
+	SignOut(ctx context.Context, token string) error
 }
 
 // SignInOptions shape the sign-in.
@@ -60,7 +60,7 @@ func NewSignInController(
 	}
 }
 
-// me answers GET /admin/v1/me.
+// currentPerson answers GET /admin/v1/me.
 //
 //	@Summary	Who is signed in
 //	@Tags		sign-in
@@ -70,7 +70,7 @@ func NewSignInController(
 //	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
 //	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
 //	@Router		/admin/v1/me [get]
-func (c *SignInController) me(w http.ResponseWriter, r *http.Request) {
+func (c *SignInController) currentPerson(w http.ResponseWriter, r *http.Request) {
 	who := callerOf(r.Context())
 	answer := meResponse{Role: string(who.role())}
 	if who.person != nil {
@@ -171,7 +171,7 @@ func (c *SignInController) signOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if err := c.service.End(r.Context(), cookie.Value); err != nil {
+		if err := c.service.SignOut(r.Context(), cookie.Value); err != nil {
 			writeInternalError(w, r, c.log, "sign-out failed", err)
 			return
 		}

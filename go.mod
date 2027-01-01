@@ -8,7 +8,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/stretchr/testify v1.12.1
-	github.com/switchyard-hq/go-service-kit v0.0.0-20270101002826-5e412ac9fa15
+	github.com/switchyard-hq/go-service-kit v0.0.0-20270101003446-077da78cc800
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/twmb/franz-go v1.22.5
 	go.yaml.in/yaml/v3 v3.0.6
