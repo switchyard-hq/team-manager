@@ -6,12 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/switchyard-hq/go-service-kit/postgrespool"
 
+	"github.com/switchyard-hq/team-manager/internal/app/peopleadmin"
+	"github.com/switchyard-hq/team-manager/internal/domain/people"
 	"github.com/switchyard-hq/team-manager/resources/database"
 )
 
@@ -43,6 +46,34 @@ func TestMigration_ErasesPeopleRemovedEarlier(t *testing.T) {
 		`SELECT concat_ws(' ', email, password_hash) FROM people ORDER BY id`))
 	assert.Equal(t, []string{"removed person " + before, "omar@example.com", "sara@example.com"}, texts(t, pool,
 		`SELECT actor FROM audit_events ORDER BY id`))
+}
+
+// TestUpdatePerson_RemovesAllOrNothing: when the audit log cannot be written,
+// the person keeps their access and their data.
+func TestUpdatePerson_RemovesAllOrNothing(t *testing.T) {
+	t.Parallel()
+	for name, refused := range map[string]string{
+		"the new entry":   "action = 'person.removed'",
+		"the old entries": "actor LIKE 'removed person %'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := newPool(t)
+			repository := NewRepository(pool)
+			lina, err := people.SignUp(uuid.NewString(), "lina@example.com", "hash", testNow)
+			require.NoError(t, err)
+			require.NoError(t, repository.SignUp(t.Context(), lina))
+			_, err = pool.Exec(t.Context(), "ALTER TABLE audit_events ADD CHECK (NOT ("+refused+"))")
+			require.NoError(t, err)
+
+			_, err = repository.UpdatePerson(t.Context(), lina.ID(), "sara@example.com", peopleadmin.Removed, testNow,
+				func(person *people.Person) error { return person.Remove(testNow) })
+
+			require.ErrorContains(t, err, "audit")
+			assert.Equal(t, []string{"lina@example.com hash"}, texts(t, pool,
+				"SELECT concat_ws(' ', email, password_hash) FROM people WHERE removed_at IS NULL"))
+		})
+	}
 }
 
 // texts runs a query that returns one text column.
