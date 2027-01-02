@@ -154,17 +154,18 @@ func (c *PeopleController) createPasswordLink(w http.ResponseWriter, r *http.Req
 
 // removePerson answers POST /admin/v1/people/{id}/remove.
 //
-//	@Summary	Take a person's access away and sign them out, or turn down who is waiting
-//	@Tags		people
-//	@Security	AdminToken
-//	@Param		id	path	string	true	"person ID"
-//	@Success	204
-//	@Failure	401	{object}	errorBody	"not signed in, or wrong admin token"
-//	@Failure	403	{object}	errorBody	"only an admin may do this"
-//	@Failure	404	{object}	errorBody	"no such person"
-//	@Failure	409	{object}	errorBody	"person is already removed"
-//	@Failure	429	{object}	errorBody	"too many failed logins from this IP"
-//	@Router		/admin/v1/people/{id}/remove [post]
+//	@Summary		Take a person's access away and sign them out, or turn down who is waiting
+//	@Description	Their email and password are erased for good; the audit log calls them by their ID from then on.
+//	@Tags			people
+//	@Security		AdminToken
+//	@Param			id	path	string	true	"person ID"
+//	@Success		204
+//	@Failure		401	{object}	errorBody	"not signed in, or wrong admin token"
+//	@Failure		403	{object}	errorBody	"only an admin may do this"
+//	@Failure		404	{object}	errorBody	"no such person"
+//	@Failure		409	{object}	errorBody	"person is already removed"
+//	@Failure		429	{object}	errorBody	"too many failed logins from this IP"
+//	@Router			/admin/v1/people/{id}/remove [post]
 func (c *PeopleController) removePerson(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, peopleadmin.ErrPersonNotFound)
 	if !ok {

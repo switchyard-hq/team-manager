@@ -93,7 +93,8 @@ func (s *Service) ChangeRole(ctx context.Context, actor, id, role string) (*peop
 	return person, nil
 }
 
-// RemovePerson takes a person's access away and ends their sessions.
+// RemovePerson takes a person's access away, ends their sessions and erases
+// their personal data.
 func (s *Service) RemovePerson(ctx context.Context, actor, id string) error {
 	now := s.now()
 	_, err := s.repository.UpdatePerson(ctx, id, actor, Removed, now, func(person *people.Person) error {

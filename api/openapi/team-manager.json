@@ -412,6 +412,7 @@
                         "AdminToken": []
                     }
                 ],
+                "description": "Their email and password are erased for good; the audit log calls them by their ID from then on.",
                 "tags": [
                     "people"
                 ],

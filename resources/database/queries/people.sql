@@ -8,8 +8,8 @@ INSERT INTO people (id, email, role, password_hash, added_at) VALUES ($1, $2, $3
 -- name: UpdatePerson :exec
 -- Saves a changed person (by primary key).
 UPDATE people
-SET role = $2, removed_at = $3, password_hash = $4, password_link_hash = $5,
-    password_link_expires_at = $6, failed_sign_ins = $7, locked_until = $8
+SET email = $2, role = $3, removed_at = $4, password_hash = $5, password_link_hash = $6,
+    password_link_expires_at = $7, failed_sign_ins = $8, locked_until = $9
 WHERE id = $1;
 
 -- name: PersonForUpdate :one
@@ -19,6 +19,11 @@ SELECT id, email, role, added_at, removed_at, password_hash, password_link_hash,
 FROM people
 WHERE id = $1
 FOR UPDATE;
+
+-- name: RenameAuditActor :exec
+-- Calls an actor something else in the whole audit log. It reads all of it:
+-- only removing a person needs this.
+UPDATE audit_events SET actor = sqlc.arg(new_name) WHERE actor = sqlc.arg(old_name);
 
 -- name: People :many
 -- Lists everyone who has access or waits for it, by email.

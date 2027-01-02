@@ -85,6 +85,33 @@ func TestPeople_RemovedPersonIsOutAtOnce(t *testing.T) {
 	}, auditOf(t, pool, saraEmail))
 }
 
+// TestPeople_RemovingSomeoneErasesTheirPersonalData: the email and password
+// are gone from every table, even for an admin who removes themselves; the
+// audit log still shows that one removed person did it all.
+func TestPeople_RemovingSomeoneErasesTheirPersonalData(t *testing.T) {
+	t.Parallel()
+	pool := openDatabase(t)
+	sara, saraID, saraEmail := signedIn(t, "admin")
+	created := sara.console(t, http.MethodPost, "/admin/v1/teams",
+		`{"slug":"`+uniqueSlug(t)+`","name":"x","rps":1,"burst":1}`)
+	require.Equal(t, http.StatusCreated, created.code, created.body)
+	passwordLink(t, saraID) // left open
+
+	removed := sara.console(t, http.MethodPost, "/admin/v1/people/"+saraID+"/remove", "")
+	require.Equal(t, http.StatusNoContent, removed.code, removed.body)
+
+	var mentions, secrets int
+	require.NoError(t, pool.QueryRow(t.Context(), `
+		SELECT (SELECT count(*) FROM people WHERE people::text LIKE '%' || $1 || '%')
+		     + (SELECT count(*) FROM audit_events WHERE audit_events::text LIKE '%' || $1 || '%'),
+		       (SELECT count(*) FROM people WHERE id = $2 AND num_nonnulls(password_hash, password_link_hash) > 0)`,
+		saraEmail, saraID).Scan(&mentions, &secrets))
+	assert.Zero(t, mentions, "rows that still hold the email")
+	assert.Zero(t, secrets, "password hashes kept")
+	assert.Equal(t, []string{"person.signed_up", "person.signed_in: admin", "team.created", "person.removed: admin"},
+		auditOf(t, pool, "removed person "+saraID))
+}
+
 func TestPeople_RefuseBadRequests(t *testing.T) {
 	t.Parallel()
 	const nobody = "/admin/v1/people/0193f1c2-9d3e-7ee2-8c5a-3f4e5d6c7b8a"

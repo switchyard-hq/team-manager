@@ -45,12 +45,13 @@ paths:
       operationId: checkSession
       summary: Who a console session belongs to, for services that serve part of the admin API.
       description: >-
-        People sign in with their company account at team-manager, which sets
+        People sign in with their email and password at team-manager, which sets
         the switchyard_session cookie. A service that gets this cookie sends
         its value here on every request, and does not keep the answer, so
         signing out, a new role or removing a person counts at once. A member
-        and an approver may read; only an admin may change anything. Before a
-        change, the service must also refuse a request another site sent.
+        and an approver may read; only an admin may change anything, except that
+        an approver may also decide about an agent's ticket. Before a change,
+        the service must also refuse a request another site sent.
       requestBody:
         required: true
         content:

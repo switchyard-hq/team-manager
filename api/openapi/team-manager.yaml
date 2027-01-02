@@ -627,6 +627,8 @@ paths:
       - people
   /admin/v1/people/{id}/remove:
     post:
+      description: Their email and password are erased for good; the audit log calls
+        them by their ID from then on.
       parameters:
       - description: person ID
         in: path

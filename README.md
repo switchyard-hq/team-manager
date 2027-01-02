@@ -35,6 +35,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | Sign-in | A password starts a 12-hour session. Passwords are stored as Argon2id hashes; ten wrong ones in a row lock the account for 15 minutes. Signing in, and being refused with a known address, is audited | `TestSignIn_*` |
 | Password links | An admin's link lets a person choose a first or a new password: once, within 24 hours | `TestPasswordLink_*` |
 | Roles | A member or approver may look, only an admin may change anything; a new role or removal counts from the next request | `TestPeople_*` |
+| Removal erases | Removing someone erases their email and password for good. The audit log keeps what they did, under *removed person* and their ID | `TestPeople_RemovingSomeoneErasesTheirPersonalData` |
 | Audit log | Every change names the person who made it (`admin` for the admin token) | `TestSignIn_AuditLogNamesThePerson` |
 | Session check | `POST /internal/v1/session-check` tells the other services who a session belongs to | `TestSessionCheck_ResponseMatchesTheContract` |
 | Admin lockout | A wrong admin token gets 401 and is audited; too many from one IP get 429 | `TestTeams_AdminRejectsABadTokenAndAuditsIt`, `internal/infra/rest` |
@@ -49,7 +50,7 @@ It talks to the other services only through these contracts, whose canonical cop
 | `GET, POST /admin/v1/teams/{id}/keys` | admin | list, issue a team's keys |
 | `POST /admin/v1/keys/{id}/revoke` | admin | revoke a key |
 | `GET, POST /admin/v1/people` | admin | list everyone, waiting included; give someone access before they ask |
-| `PATCH /admin/v1/people/{id}`, `POST /admin/v1/people/{id}/remove` | admin | let in who is waiting or change a role; take access away |
+| `PATCH /admin/v1/people/{id}`, `POST /admin/v1/people/{id}/remove` | admin | let in who is waiting or change a role; take access away and erase personal data |
 | `POST /admin/v1/people/{id}/password-link` | admin | a link to choose a password with, shown once |
 | `GET /admin/v1/me` | admin | who is signed in |
 | `POST /admin/v1/sign-up` | none | ask for access |
@@ -80,7 +81,9 @@ curl -X PATCH "$PUBLIC_URL/admin/v1/people/<id>" -H "Authorization: Bearer $ADMI
 
 Anyone who knows an address can lock it for 15 minutes with wrong passwords. Sessions keep working meanwhile, and a password link or the admin token gets around it.
 
-Migration `0003` ends the company sign-in of earlier versions: everyone it had let in keeps their role, and needs a password link.
+Migration `0003` ends the company sign-in of earlier versions: everyone it had let in keeps their role, and needs a password link. Migration `0004` erases the personal data of people removed earlier; it cannot be undone.
+
+Backups made before someone was removed still hold their email, until those are deleted too.
 
 ## Configuration
 

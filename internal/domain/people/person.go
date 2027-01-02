@@ -18,6 +18,8 @@ const (
 	// lockDuration, so a password cannot be guessed.
 	maxFailedSignIns = 10
 	lockDuration     = 15 * time.Minute
+	// removedName and their ID replace the email of a removed person.
+	removedName = "removed person "
 )
 
 // Rules a change or a sign-in broke.
@@ -152,7 +154,8 @@ func (p *Person) State() State { return p.state }
 // ID is the person's unique ID.
 func (p *Person) ID() string { return p.state.ID }
 
-// Email names the person, in the console and the audit log.
+// Email names the person, in the console and the audit log. Someone removed
+// has none: it says so, with their ID.
 func (p *Person) Email() string { return p.state.Email }
 
 // Role is what the person may do; empty while they wait for an admin.
@@ -179,12 +182,16 @@ func (p *Person) ChangeRole(role Role) error {
 	return nil
 }
 
-// Remove takes the person's access away, or turns down who is waiting.
+// Remove takes the person's access away, or turns down who is waiting, and
+// erases their personal data. What is left ties the audit log together.
 func (p *Person) Remove(now time.Time) error {
 	if !p.state.RemovedAt.IsZero() {
 		return ErrRemoved
 	}
-	p.state.RemovedAt = now.UTC()
+	p.state = State{
+		ID: p.state.ID, Email: removedName + p.state.ID, Role: p.state.Role,
+		AddedAt: p.state.AddedAt, RemovedAt: now.UTC(),
+	}
 	return nil
 }
 
