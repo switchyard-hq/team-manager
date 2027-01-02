@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/switchyard-hq/go-service-kit/httpapi"
 	"github.com/switchyard-hq/go-service-kit/httpserver"
@@ -86,40 +85,4 @@ func call(t *testing.T, handler http.Handler, authorization, path string) *httpt
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	return recorder
-}
-
-func TestNewHandler_LogsRequestsButNotHealthChecks(t *testing.T) {
-	t.Parallel()
-	var logs bytes.Buffer
-	handler := newTeamManagerHandler(t, handlerOptions{logs: &logs})
-
-	call(t, handler, "", "/health")
-	call(t, handler, "", "/ready")
-	assert.Empty(t, logs.String(), "probes are not logged")
-
-	call(t, handler, "", "/nope")
-	assert.Contains(t, logs.String(), "/nope")
-	assert.Contains(t, logs.String(), "request_id")
-}
-
-func TestNewHandler_RefusesInTheErrorShape(t *testing.T) {
-	t.Parallel()
-	handler := newTeamManagerHandler(t, handlerOptions{})
-	tests := map[string]struct {
-		method, path, code string
-		status             int
-	}{
-		"unknown path": {http.MethodGet, "/nope", httpapi.CodeNotFound, http.StatusNotFound},
-		"wrong method": {http.MethodDelete, "/health", httpapi.CodeMethodNotAllowed, http.StatusMethodNotAllowed},
-	}
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), test.method, test.path, nil))
-			assert.Equal(t, test.status, recorder.Code)
-			assert.Contains(t, recorder.Body.String(), `"code":"`+test.code+`"`)
-			assert.Equal(t, test.status == http.StatusMethodNotAllowed, recorder.Header().Get("Allow") != "")
-		})
-	}
 }

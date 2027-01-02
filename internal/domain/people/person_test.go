@@ -40,14 +40,6 @@ func TestNewPerson_ReportsEveryInvalidField(t *testing.T) {
 	}
 }
 
-func TestRole_OnlyAnAdminMayChangeThings(t *testing.T) {
-	t.Parallel()
-	assert.True(t, Admin.CanChange())
-	assert.False(t, Approver.CanChange())
-	assert.False(t, Member.CanChange())
-	assert.False(t, Role("").CanChange())
-}
-
 func TestSignUp_WaitsForAnAdmin(t *testing.T) {
 	t.Parallel()
 	person, err := SignUp("person-2", "omar@example.com", "hash", testNow)

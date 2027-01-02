@@ -336,6 +336,8 @@ func TestE2E_LogsWithTheConfiguredNameAndNoSecrets(t *testing.T) {
 	args := []string{"-config", writeConfig(t, config)}
 	go func() { done <- main.Run(ctx, &logs, args, testEnv) }()
 	require.NoError(t, waitHealthy("http://127.0.0.1:"+port, done))
+	require.Equal(t, http.StatusOK, get(t, "", "http://127.0.0.1:"+port+"/metrics").code)
+	require.Equal(t, http.StatusNotFound, get(t, "", "http://127.0.0.1:"+port+"/nope").code)
 	cancel()
 	require.NoError(t, <-done)
 
@@ -352,6 +354,9 @@ func TestE2E_LogsWithTheConfiguredNameAndNoSecrets(t *testing.T) {
 	for _, secret := range []string{testAdminToken, testServiceToken, databaseURL} {
 		assert.NotContains(t, logs.String(), secret, "secrets are never logged")
 	}
+	assert.Contains(t, logs.String(), `"/nope"`, "requests are logged")
+	assert.NotContains(t, logs.String(), `"/health"`, "probes are not")
+	assert.NotContains(t, logs.String(), `"/metrics"`, "nor are scrapes")
 }
 
 func TestE2E_RejectsBadConfig(t *testing.T) {
