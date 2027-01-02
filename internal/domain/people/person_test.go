@@ -81,10 +81,15 @@ func TestPerson_PasswordLinkWorksOnceAndLiftsALock(t *testing.T) {
 	require.ErrorIs(t, person.ChoosePassword("other", testNow), ErrLinkExpired)
 }
 
-func TestPerson_RemovedStaysRemoved(t *testing.T) {
+func TestPerson_RemovedStaysRemovedAndKeepsNoPersonalData(t *testing.T) {
 	t.Parallel()
 	person := sara(t)
+	require.NoError(t, person.OpenPasswordLink(PasswordLink{Hash: "link", ExpiresAt: testNow.Add(time.Hour)}))
+	before := person.State()
 	require.NoError(t, person.Remove(testNow))
+	assert.Equal(t, State{
+		ID: before.ID, Email: "removed person " + before.ID, Role: before.Role, AddedAt: before.AddedAt, RemovedAt: testNow,
+	}, person.State())
 	require.ErrorIs(t, person.Remove(testNow), ErrRemoved)
 	require.ErrorIs(t, person.ChangeRole(Member), ErrRemoved)
 	require.ErrorIs(t, person.SignIn(true, testNow), ErrRemoved)

@@ -78,7 +78,8 @@ func insertPerson(ctx context.Context, query *queries.Queries, person *people.Pe
 }
 
 // UpdatePerson locks the person, applies change, saves and audits it. The
-// sessions of someone it removes are ended.
+// sessions of someone it removes are ended, and the audit log stops naming
+// them by their email.
 func (r *Repository) UpdatePerson(
 	ctx context.Context, id, actor, action string, when time.Time, change func(*people.Person) error,
 ) (*people.Person, error) {
@@ -89,6 +90,7 @@ func (r *Repository) UpdatePerson(
 			return notFound(err, peopleadmin.ErrPersonNotFound, "load person "+id)
 		}
 		person = toPerson(row)
+		nameBefore := person.Email()
 		if err := change(person); err != nil {
 			return err
 		}
@@ -100,12 +102,29 @@ func (r *Repository) UpdatePerson(
 				return fmt.Errorf("end sessions of person %s: %w", id, err)
 			}
 		}
-		return auditPerson(ctx, query, person, actor, action, when)
+		if err := auditPerson(ctx, query, person, actor, action, when); err != nil {
+			return err
+		}
+		// Last, so that it covers the entry of an admin who removed themselves.
+		return renameInAudit(ctx, query, person, nameBefore)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return person, nil
+}
+
+// renameInAudit has the audit log call the person by their name of now, if
+// that changed.
+func renameInAudit(ctx context.Context, query *queries.Queries, person *people.Person, nameBefore string) error {
+	if person.Email() == nameBefore {
+		return nil
+	}
+	renamed := queries.RenameAuditActorParams{NewName: person.Email(), OldName: nameBefore}
+	if err := query.RenameAuditActor(ctx, renamed); err != nil {
+		return fmt.Errorf("rename person %s in the audit log: %w", person.ID(), err)
+	}
+	return nil
 }
 
 // People lists everyone who has access or waits for it, by email.
@@ -222,7 +241,7 @@ func (r *Repository) EndSession(ctx context.Context, tokenHash string) error {
 func savePerson(ctx context.Context, query *queries.Queries, person *people.Person) error {
 	state := person.State()
 	if err := query.UpdatePerson(ctx, queries.UpdatePersonParams{
-		ID: state.ID, Role: nullText(string(state.Role)), RemovedAt: nullTime(state.RemovedAt),
+		ID: state.ID, Email: state.Email, Role: nullText(string(state.Role)), RemovedAt: nullTime(state.RemovedAt),
 		PasswordHash:     nullText(state.PasswordHash),
 		PasswordLinkHash: nullText(state.PasswordLink.Hash), PasswordLinkExpiresAt: nullTime(state.PasswordLink.ExpiresAt),
 		FailedSignIns: int32(state.FailedSignIns), //nolint:gosec // people caps it at 10

@@ -269,15 +269,32 @@ func (q *Queries) PersonForUpdate(ctx context.Context, id string) (Person, error
 	return i, err
 }
 
+const renameAuditActor = `-- name: RenameAuditActor :exec
+UPDATE audit_events SET actor = $1 WHERE actor = $2
+`
+
+type RenameAuditActorParams struct {
+	NewName string
+	OldName string
+}
+
+// Calls an actor something else in the whole audit log. It reads all of it:
+// only removing a person needs this.
+func (q *Queries) RenameAuditActor(ctx context.Context, arg RenameAuditActorParams) error {
+	_, err := q.db.Exec(ctx, renameAuditActor, arg.NewName, arg.OldName)
+	return err
+}
+
 const updatePerson = `-- name: UpdatePerson :exec
 UPDATE people
-SET role = $2, removed_at = $3, password_hash = $4, password_link_hash = $5,
-    password_link_expires_at = $6, failed_sign_ins = $7, locked_until = $8
+SET email = $2, role = $3, removed_at = $4, password_hash = $5, password_link_hash = $6,
+    password_link_expires_at = $7, failed_sign_ins = $8, locked_until = $9
 WHERE id = $1
 `
 
 type UpdatePersonParams struct {
 	ID                    string
+	Email                 string
 	Role                  *string
 	RemovedAt             *time.Time
 	PasswordHash          *string
@@ -291,6 +308,7 @@ type UpdatePersonParams struct {
 func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) error {
 	_, err := q.db.Exec(ctx, updatePerson,
 		arg.ID,
+		arg.Email,
 		arg.Role,
 		arg.RemovedAt,
 		arg.PasswordHash,
