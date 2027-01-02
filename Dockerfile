@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=1 go test -race -cover ./...
 
 # ---- run: the final image, non-root -----------------------------------------
-FROM gcr.io/distroless/static-debian12:nonroot AS run
+FROM gcr.io/distroless/static-debian13:nonroot AS run
 WORKDIR /app
 COPY --from=build /out/team-manager ./team-manager
 # PROFILE (default local) picks resources/config/configuration-<profile>.yaml.

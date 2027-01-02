@@ -11,9 +11,9 @@ COMMA := ,
 COVER_MIN ?= 80
 # Set to -race to run tests with the race detector (needs cgo and a C compiler).
 RACE ?=
-# The image's name, and the most it may weigh, in MB.
+# The image's name, and the most it may weigh to download, in MB.
 IMAGE        ?= team-manager
-IMAGE_MAX_MB ?= 30
+IMAGE_MAX_MB ?= 15
 # sqlc, run in Docker so nobody needs it installed.
 SQLC_IMAGE ?= sqlc/sqlc:1.30.0
 # Packages with integration tests (//go:build integration).
@@ -67,8 +67,8 @@ build: ## Build bin/team-manager.
 
 docker: ## Build the image; fail if it is over IMAGE_MAX_MB.
 	docker build -t $(IMAGE) .
-	@size=$$(docker image inspect $(IMAGE) --format '{{.Size}}'); \
-	echo "image $(IMAGE): $$((size / 1000000)) MB (budget $(IMAGE_MAX_MB) MB)"; \
+	@size=$$(docker save $(IMAGE) | gzip -c | wc -c); \
+	echo "image $(IMAGE): $$((size / 1000000)) MB to download (budget $(IMAGE_MAX_MB) MB)"; \
 	test $$size -le $$(($(IMAGE_MAX_MB) * 1000000))
 
 # ---- Tests ------------------------------------------------------------------
